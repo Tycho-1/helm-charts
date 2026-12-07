@@ -2,20 +2,20 @@
 
 Migration from an **HTTP chart repository** (`index.yaml` + `.tgz`, `helm repo add`) to **OCI** (`helm push` / `helm install oci://…`).
 
-This repository supports **both** models:
+This repository publishes **both** from [`.github/workflows/publish-helm.yml`](../.github/workflows/publish-helm.yml):
 
-| Model | Workflow | Output |
-|--------|----------|--------|
-| **Classic** | [`.github/workflows/publish-helm.yml`](../.github/workflows/publish-helm.yml) | GitHub Pages — `index.yaml` + `.tgz` |
-| **OCI** | [`.github/workflows/publish-helm-oci.yml`](../.github/workflows/publish-helm-oci.yml) | Docker Hub — `helm push` |
+| Model | Output |
+|--------|--------|
+| **Classic** | GitHub Pages — `index.yaml` + `.tgz` at `https://tycho-1.github.io/helm-charts/` |
+| **OCI** | GHCR — `oci://ghcr.io/tycho-1/charts/<chart>` |
 
-A full cutover is not required. Both publishing paths can run in parallel. Move consumers chart by chart, then retire the classic repository when nothing depends on it.
+A full cutover is not required. Both are updated on merge to `main`. Move consumers chart by chart, then retire the classic repository when nothing depends on it.
 
 **Related docs**
 
 - [docs/04-helm-oci.md](04-helm-oci.md) — OCI concepts, Docker Hub path rules, local testing
 - [docs/02-publish-helm-workflow.md](02-publish-helm-workflow.md) — classic GitHub Pages publish workflow
-- [docs/05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md) — OCI publish workflow (tags, secrets)
+- [docs/05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md) — GHCR push in the publish workflow
 - [docs/07-artifact-hub.md](07-artifact-hub.md) — listing charts on Artifact Hub (HTTP and OCI)
 
 Official Helm reference: [Use OCI-based registries](https://helm.sh/docs/topics/registries/).
@@ -25,11 +25,11 @@ Official Helm reference: [Use OCI-based registries](https://helm.sh/docs/topics/
 ## Recommended approach
 
 ```text
-charts/*  ──►  publish-helm.yml      ──►  GitHub Pages (index.yaml)  ──►  legacy consumers
-          └──►  publish-helm-oci.yml  ──►  Docker Hub (OCI)         ──►  OCI consumers
+charts/*  ──►  publish-helm.yml  ──►  GitHub Pages (index.yaml)  ──►  helm repo add
+                                 └──►  GHCR (oci://ghcr.io/<owner>/charts/<chart>)
 ```
 
-1. **Enable OCI publishing** alongside the existing classic workflow.
+1. **Publish OCI** alongside the classic index (already what this workflow does).
 2. **Smoke-test** one chart end to end.
 3. **Migrate consumers** one at a time.
 4. **Deprecate** the classic repo URL.
@@ -43,11 +43,11 @@ charts/*  ──►  publish-helm.yml      ──►  GitHub Pages (index.yaml) 
 
 | Registry | Good if… | Watch out for |
 |----------|----------|---------------|
-| **Docker Hub** (this repo’s OCI workflow) | Simple public charts, one namespace per user/org | **`helm push`** path is **namespace only** — see [04-helm-oci.md § Docker Hub](04-helm-oci.md#docker-hub-hostname-vs-profile-url-vs-username) |
-| **GHCR** | Same org as GitHub, private packages | Needs `write:packages` PAT; duplicate the workflow with `ghcr.io` login |
+| **GHCR** (this repo) | Charts live next to the GitHub repo; `GITHUB_TOKEN` can push | Personal-account packages start private until you set **Public** |
+| **Docker Hub** | Simple public charts, one namespace per user/org | **`helm push`** path is **namespace only** — see [04-helm-oci.md § Docker Hub](04-helm-oci.md#docker-hub-hostname-vs-profile-url-vs-username) |
 | **ECR / ACR / Harbor** | You already push container images there | Path depth rules differ from Docker Hub |
 
-This repo’s OCI workflow targets **Docker Hub** only. For other registries, copy the workflow and change `helm registry login` and the `oci://` URL — see [05-publish-helm-oci-workflow.md § Other registries](05-publish-helm-oci-workflow.md#other-registries-ghcr-ecr-).
+This repo pushes to **GHCR** at **`oci://ghcr.io/<owner>/charts`**. Helm appends the chart name. See [05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md).
 
 ### 2. Public vs private
 
@@ -86,34 +86,28 @@ Also check:
 | Classic | OCI |
 |---------|-----|
 | `helm repo index` | **Not needed** |
-| Upload to static host / `gh-pages` | **`helm push oci://…`** |
-| Publish all charts on every merge to `main` | **Per-chart git tag** (`example-0.1.0`) or manual workflow dispatch |
-| Delete = remove `.tgz` + regenerate `index.yaml` | Delete = remove **tag** in registry UI or with **`crane`** / **`regctl`** |
+| Upload to static host / `gh-pages` | **`helm push oci://ghcr.io/<owner>/charts`** |
+| Merge to `main` publishes a new chart version to Pages | The same merge pushes that version to GHCR if the tag is missing |
+| Delete = remove `.tgz` + regenerate `index.yaml` | Delete = remove **tag** in the GHCR package UI or with **`crane`** / **`regctl`** |
 
 ### Steps for this repo
 
-1. Add secrets **`DOCKERHUB_USERNAME`** and **`DOCKERHUB_TOKEN`** under **Settings → Secrets and variables → Actions**.
-2. Optional: set variable **`DOCKERHUB_NAMESPACE`** if the Hub namespace differs from your Docker ID.
-3. **Smoke-test** — **Actions → Helm push OCI → Run workflow** → **Chart** = `example`, or follow [Test locally (before CI)](04-helm-oci.md#test-locally-before-ci) in 04-helm-oci.md.
-4. Confirm naming:
+1. Merge to **`main`**. The publish job logs in to **`ghcr.io`** with **`GITHUB_TOKEN`**. No Docker Hub secret.
+2. Confirm naming:
    - Folder: `charts/example`
    - `Chart.yaml`: `name: example`, `version: 0.1.0`
-   - Docker Hub repo: `YOUR_ID/example`, tag: `0.1.0`
-5. Use **Helm ≥ 3.18.2** for Docker Hub (401 bug in 3.18.0). The OCI workflow pins **3.18.3**.
+   - GHCR: `ghcr.io/tycho-1/charts/example`, tag `0.1.0`
+3. If **`helm pull`** asks for a login, set that package to **Public** once (the workflow log links to the settings page when it cannot do this itself).
+4. Install: **`helm install myrelease oci://ghcr.io/tycho-1/charts/example --version 0.1.0`**.
 
-### Release model shift (important)
+### Release model
 
-**Classic** ([`publish-helm.yml`](../.github/workflows/publish-helm.yml)):
+**Classic and OCI** ([`publish-helm.yml`](../.github/workflows/publish-helm.yml)):
 
-- Merge to **`main`** → chart versions not yet on `gh-pages` are packaged and merged into `index.yaml`. An unchanged version is skipped.
+- A push to **`main`** packages chart versions not yet on `gh-pages` and merges them into `index.yaml`. The same version is pushed to GHCR when that tag is missing. A version already on a destination is left there. Chart file edits without a higher `version` are not packaged again.
+- Do not reuse a version for different chart content. Bump **`version`** and publish a new tag.
 
-**OCI** ([`publish-helm-oci.yml`](../.github/workflows/publish-helm-oci.yml)):
-
-- Git tag **`payments-api-2.0.0`** (chart **`name`** + **`version`** from `Chart.yaml`) → **only that chart** is pushed.
-- Unrelated tags (e.g. **`v1.0.0`**) do **not** trigger the workflow (filter: `*-*.*.*`).
-- Avoid re-pushing the same version tag — registries treat tags as immutable.
-
-**Convention:** Keep each chart’s **folder name** under `charts/` the same as **`name:`** in **`Chart.yaml`**. Git tags use **`name`** and **`version`** from **`Chart.yaml`**. The manual **Chart** input is the folder name.
+**Convention:** Keep each chart’s **folder name** under `charts/` the same as **`name:`** in **`Chart.yaml`**. Packaging and the GHCR repository use **`name`** from **`Chart.yaml`**.
 
 ---
 
@@ -129,13 +123,10 @@ helm repo update
 helm install myrelease myorg/example --version 0.1.0
 ```
 
-**After (OCI, Docker Hub):**
+**After (OCI, GHCR):**
 
 ```bash
-# Private registry only:
-helm registry login docker.io -u YOUR_DOCKER_ID
-
-helm install myrelease oci://docker.io/YOUR_DOCKER_ID/example --version 0.1.0
+helm install myrelease oci://ghcr.io/tycho-1/charts/example --version 0.1.0
 ```
 
 There is no **`helm repo add`** or **`helm repo update`**. Pin versions with **`--version`** (OCI tag = chart version).
@@ -165,7 +156,7 @@ If charts depend on other charts in your org, update dependency **`repository`**
 dependencies:
   - name: shared-lib
     version: "1.2.0"
-    repository: "oci://docker.io/myorg"   # push path: namespace only; Helm resolves chart name
+    repository: "oci://ghcr.io/tycho-1/charts"
 ```
 
 Run **`helm dependency update`** and **`helm package`** locally before relying on CI.
@@ -195,9 +186,8 @@ Run **`helm dependency update`** and **`helm package`** locally before relying o
 
 ### Auth and secrets
 
-- Use **access tokens** (Docker Hub PAT, GHCR PAT with `write:packages`) — not account passwords when 2FA is enabled.
-- Scope CI secrets: push for publish workflow; read-only tokens for consumer CI where possible.
-- Document **`helm registry login`** for developers.
+- The publish job uses **`GITHUB_TOKEN`** with **`packages: write`**. No registry password is stored in the repo.
+- A public GHCR package does not need **`helm registry login`** to install. A private package does.
 
 ### Immutability
 
@@ -253,16 +243,16 @@ Run **`helm dependency update`** and **`helm package`** locally before relying o
 
 ## Operational notes
 
-1. **Docker Hub push path** — use **`oci://docker.io/<namespace>`** only; Helm appends the chart **`name`**. Putting the chart name in the push URL often causes a **401** that looks like bad credentials.
-2. **Release model** — OCI publishing here is **tag-driven per chart**, not “every merge to `main` republishes everything.”
-3. **Folder name = `Chart.yaml` `name:`** — tags use **`name`** and **`version`** from **`Chart.yaml`**. Keep the chart folder name the same as **`name:`**.
+1. **GHCR path** — **`helm push`** uses **`oci://ghcr.io/<owner>/charts`**. Install uses **`oci://ghcr.io/<owner>/charts/<chart>`**. Docker Hub is different: its push URL is **namespace only** ([04-helm-oci.md](04-helm-oci.md#docker-hub-hostname-vs-profile-url-vs-username)).
+2. **Release model** — a merge to **`main`** publishes a new chart version to Pages and to GHCR. It does not republish versions that already exist.
+3. **Folder name = `Chart.yaml` `name:`** — the GHCR repository uses **`name`** from **`Chart.yaml`**. Keep the chart folder name the same as **`name:`**.
 4. **Consumer rewrites** — every **`helm repo add`** / **`myrepo/chart`** reference must change to **`oci://…/chart`**.
-5. **Private registry auth** — CI and laptops need **`helm registry login`**; classic public HTTP often required none.
+5. **Private registry auth** — a private GHCR package needs **`helm registry login`**. A public package does not. Classic public HTTP often required none.
 6. **No central index** — plan how people discover charts without **`index.yaml`**.
 7. **Chart dependencies** — update **`repository:`** to **`oci://…`** and re-test **`helm dependency update`**.
 8. **GitOps** — Argo CD / Flux manifest changes; verify OCI support for your versions.
 9. **Tag immutability** — never overwrite a published tag; bump chart **`version`** instead.
-10. **Helm version** — Docker Hub needs **≥ 3.18.2**; align local, CI, and consumer Helm versions.
+10. **Package visibility** — set each new GHCR package to **Public** once if anonymous **`helm pull`** fails.
 
 ---
 
@@ -270,8 +260,8 @@ Run **`helm dependency update`** and **`helm package`** locally before relying o
 
 | Week | Activity |
 |------|----------|
-| 1 | Enable OCI secrets; smoke-test `example`; document OCI install URLs |
-| 2–3 | Parallel publish: classic on `main` + OCI on chart tags |
+| 1 | Merge to `main` so `example` is on GHCR; set the package **Public** if pull requires login |
+| 2–3 | Both Pages and GHCR receive each new chart version |
 | 4–6 | Migrate internal consumers; update CI and GitOps |
 | 7 | Deprecation notice for classic repo URL |
 | 8+ | Disable classic publish; OCI only |
@@ -282,11 +272,11 @@ Adjust the pace to your number of charts and downstream teams. A single chart an
 
 ## First steps
 
-1. Run **Actions → Helm push OCI** with **Chart** = `example`, or test locally — [Test locally (before CI)](04-helm-oci.md#test-locally-before-ci).
-2. From a test cluster: **`helm install … oci://docker.io/YOUR_ID/example --version 0.1.0`**.
+1. Merge the GHCR workflow change to **`main`**, then **`helm pull oci://ghcr.io/tycho-1/charts/example --version 0.1.0`**.
+2. From a test cluster: **`helm install … oci://ghcr.io/tycho-1/charts/example --version 0.1.0`**.
 3. List every repo and script that uses your GitHub Pages **`helm repo add`** URL.
 4. Pick one low-risk consumer to migrate first.
-5. Keep **[`publish-helm.yml`](../.github/workflows/publish-helm.yml)** running until the last consumer leaves the classic URL.
+5. Keep the Pages half of **[`publish-helm.yml`](../.github/workflows/publish-helm.yml)** until the last consumer leaves the classic URL.
 
 ---
 
@@ -298,4 +288,4 @@ Adjust the pace to your number of charts and downstream teams. A single chart an
 | Configure client | `helm repo add` + `helm repo update` | **`helm registry login`** (if private) |
 | Install | `helm install rel myrepo/chart --version x.y.z` | **`helm install rel oci://registry/…/chart --version x.y.z`** |
 | Remove version | Remove `.tgz`, regenerate **`index.yaml`** | Delete **tag** in registry UI or CLI |
-| This repo’s CI | Merge to **`main`** | Tag **`name-version`** or manual dispatch |
+| This repo’s CI | Merge to **`main`** updates Pages | The same merge pushes a missing version to GHCR |

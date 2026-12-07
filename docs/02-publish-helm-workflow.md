@@ -1,6 +1,6 @@
 # 02. Publish workflow
 
-Reference for [`.github/workflows/publish-helm.yml`](../.github/workflows/publish-helm.yml): triggers, jobs, permissions, variables, and the shell steps. The workflow lints charts and publishes a classic Helm repository to GitHub Pages.
+Reference for [`.github/workflows/publish-helm.yml`](../.github/workflows/publish-helm.yml): triggers, jobs, permissions, variables, and the shell steps. The workflow lints charts, publishes a classic Helm repository to GitHub Pages, and pushes the same chart versions to GHCR.
 
 The workflow creates the `gh-pages` branch. It does not enable GitHub Pages. After the first successful run, set **Settings → Pages → Source** to branch `gh-pages`, folder `/`. The chart repository URL is `https://<owner>.github.io/<repo>/`. For a custom domain, set the repository variable `HELM_PAGES_BASE_URL` with a trailing slash.
 
@@ -11,7 +11,7 @@ The workflow creates the `gh-pages` branch. It does not enable GitHub Pages. Aft
 | Job | When it runs | What it does |
 |-----|----------------|---------------|
 | **`lint`** | Every **push** to `main` and every **pull request** targeting `main` | Installs Helm, runs **`helm lint`** on each chart under **`charts/*/`**. On PRs, also fails if a chart changed without a **`version`** bump. |
-| **`publish`** | Only on **push** to **`main`** (not on PRs) | Packages chart versions **not yet published**, merges them into the existing **`index.yaml`** from **`gh-pages`**, and deploys. Already-published versions are never removed or overwritten. |
+| **`publish`** | Only on **push** to **`main`** (not on PRs) | Packages chart versions **not yet on `gh-pages`**, merges them into the existing **`index.yaml`**, and deploys. Then **`helm push`**es any current chart version that is not yet on GHCR. Versions already on either destination are left as they are. |
 
 Pull requests only validate charts; **nothing is published** until changes land on `main`.
 
@@ -59,9 +59,10 @@ The **`publish`** job **overrides** this:
 ```yaml
 permissions:
   contents: write
+  packages: write
 ```
 
-**Why:** Deploying to **`gh-pages`** means **pushing a commit** to the repository. The token needs **`contents: write`**. The **`lint`** job keeps the default read-only permission.
+**Why:** Deploying to **`gh-pages`** means **pushing a commit** to the repository (`contents: write`). **`helm push`** to GHCR uses the same `GITHUB_TOKEN` (`packages: write`). The **`lint`** job keeps the default read-only permission. A job-level `permissions` block replaces the workflow default; both grants belong on **`publish`**.
 
 ---
 
@@ -86,7 +87,7 @@ Shell script (bash):
 - **`shopt -s nullglob`** — if `charts/*/Chart.yaml` matches nothing, the glob expands to empty instead of a literal string.
 - **`charts=(charts/*/Chart.yaml)`** — builds a list of every chart path.
 - If empty → **exit 1** (fail the workflow).
-- For each path → **`dirname`** → **`scripts/helm-dep-build.sh`** (downloads **`dependencies:`** from `Chart.yaml` into the chart's **`charts/`** folder; no-op without dependencies) → **`helm lint`** on that chart directory. The publish job and the OCI workflow run the same script before **`helm package`**, which otherwise fails for charts with dependencies.
+- For each path → **`dirname`** → **`scripts/helm-dep-build.sh`** (downloads **`dependencies:`** from `Chart.yaml` into the chart's **`charts/`** folder; no-op without dependencies) → **`helm lint`** on that chart directory. The publish job runs the same script before **`helm package`**, which otherwise fails for charts with dependencies.
 - **`::group::` / `::endgroup::`** — **GitHub Actions log folding** so each chart’s lint output is collapsible in the UI.
 
 ### Step: Require version bump for changed charts (PRs only)
@@ -153,6 +154,17 @@ env:
 
 **Consequence:** to release changes to a chart you **must** bump its **`version`** — the PR check enforces this. To unpublish a version, delete its **`.tgz`** and its entry in **`index.yaml`** on the **`gh-pages`** branch by hand.
 
+### Step: Push chart versions to GHCR
+
+Runs on every push to **`main`**, including when Pages has nothing new.
+
+1. **`helm registry login ghcr.io`** with **`GITHUB_TOKEN`**. The owner in the URL is lowercased.
+2. For each chart, if that **`name`** and **`version`** are already on **`oci://ghcr.io/<owner>/charts/<name>`**, skip.
+3. Otherwise **`helm push`** **`site/<name>-<version>.tgz`** to **`oci://ghcr.io/<owner>/charts`**. Helm appends the chart name. That file is the copy fetched from **`gh-pages`**, or the package just built into **`site/`**. The deploy step later uploads the same **`site/`** directory, so both copies match.
+4. The step tries to mark the GHCR package **public**. If that API call is refused, the log links to the package settings page and the job continues. A refused visibility call does not fail the job.
+
+Details and the install command: [docs/05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md).
+
 ### Step: Deploy to `gh-pages` (`peaceiris/actions-gh-pages@v4`)
 
 | Input | Role |
@@ -177,25 +189,26 @@ flowchart TD
   end
   subgraph publish_job["Job: publish — push to main only"]
     D[actions/checkout] --> E[azure/setup-helm] --> P["gh-pages → site/"]
-    P --> F["helm package unpublished versions → new/"]
-    F --> G["helm repo index new --merge site/index.yaml"]
-    G --> H["peaceiris/actions-gh-pages → gh-pages (keep_files)"]
+    P --> F["helm package versions missing on gh-pages"]
+    F --> G["if any new: merge index.yaml"]
+    F --> OCI["helm push versions missing on GHCR"]
+    G --> H["if any new: deploy gh-pages (keep_files)"]
   end
   lint_job --> publish_job
 ```
 
-**`publish`** runs only after **`lint`** succeeds (`needs: lint`) and only when the event is a **push** to **`main`** (`if:`). After a successful run, **Settings → Pages** should use branch **`gh-pages`** (folder **`/`). Your Helm repo base URL is **`INDEX_URL`** (default GitHub Pages URL or **`HELM_PAGES_BASE_URL`**).
+**`publish`** runs only after **`lint`** succeeds (`needs: lint`) and only when the event is a **push** to **`main`** (`if:`). The GHCR push still runs when no new Pages package was built. After a successful run, **Settings → Pages** should use branch **`gh-pages`** (folder **`/`). Your Helm repo base URL is **`INDEX_URL`** (default GitHub Pages URL or **`HELM_PAGES_BASE_URL`**).
 
 ---
 
 ## Many charts in `charts/*/` (monorepo)
 
-On **push to `main`**, this workflow packages **only** charts whose current **`version`** is not on **`gh-pages`** yet; **`index.yaml`** keeps listing every chart and every previously published version. A change in **one** `Chart.yaml` is enough; you do **not** need one commit per chart. For **Docker Hub OCI** and **only pushing the chart that released**, see [05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md#many-charts-in-one-repo-monorepo) (per-chart git tags **`name-version`**).
+On **push to `main`**, this workflow packages **only** charts whose current **`version`** is not on **`gh-pages`** yet; **`index.yaml`** keeps listing every chart and every previously published version. The GHCR step pushes that same version when it is not already in the registry. A change in **one** `Chart.yaml` is enough; you do **not** need one commit per chart or a git tag. See [05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md).
 
 ---
 
 ## Related docs
 
 - [Hosting guide — Path B](01-hosting-helm-repo.md#path-b--github-actions-automation)
-- [docs/05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md) — OCI **`helm push`** in CI, monorepo tags
+- [docs/05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md) — GHCR **`helm push`** in this workflow
 - [Helm: Chart Releaser Action how-to](https://helm.sh/docs/howto/chart_releaser_action/) (alternative tooling)
