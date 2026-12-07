@@ -1,9 +1,13 @@
 # Lint on PRs (fail a chart PR unless its version increases, one chart per PR, title "[chart] ...").
-# On push to main: package chart versions not yet published, merge them into the existing
-# index.yaml on gh-pages, and deploy. Published versions are never removed or overwritten.
+# On push to main:
+#   - package chart versions not yet on gh-pages, merge them into index.yaml, and deploy
+#   - helm push any current chart version that is not yet on GHCR (oci://ghcr.io/<owner>/charts/<name>)
+# Published versions are never removed or overwritten. Pages and GHCR stay in parallel.
 # Inspired by: https://helm.sh/docs/howto/chart_releaser_action/ (Chart Releaser is an alternative — see README).
 #
 # After first run: Settings → Pages → Source = branch gh-pages, folder / (root).
+# GHCR packages created from a personal account start private. If helm pull asks for a login,
+# set the package to Public once: Package settings → Change visibility.
 #
 # How this file works (checkout, setup-helm, permissions, GITHUB_TOKEN, vars): docs/02-publish-helm-workflow.md
 
@@ -107,6 +111,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -175,6 +180,51 @@ jobs:
           mv new/*.tgz site/
           mv new/index.yaml site/index.yaml
           echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Push chart versions to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          owner=$(printf '%s' "$GH_OWNER" | tr '[:upper:]' '[:lower:]')
+          registry="ghcr.io/${owner}/charts"
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GH_ACTOR" --password-stdin
+
+          shopt -s nullglob
+          charts=(charts/*/Chart.yaml)
+          if [ "${#charts[@]}" -eq 0 ] || [ ! -e "${charts[0]}" ]; then
+            echo "No charts found under charts/"
+            exit 1
+          fi
+
+          for c in "${charts[@]}"; do
+            dir=$(dirname "$c")
+            name=$(yq '.name' "$c")
+            version=$(yq '.version' "$c")
+            ref="oci://${registry}/${name}"
+            if helm show chart "$ref" --version "$version" >/dev/null 2>&1; then
+              echo "${name} ${version} already on GHCR — skipping"
+              continue
+            fi
+            # Prefer the tarball already on gh-pages so the OCI artifact matches the classic repo.
+            pkg="site/${name}-${version}.tgz"
+            if [ ! -f "$pkg" ]; then
+              ./scripts/helm-dep-build.sh "$dir"
+              helm package "$dir" --destination site
+            fi
+            echo "Pushing ${pkg} -> oci://${registry}"
+            helm push "$pkg" "oci://${registry}"
+
+            encoded=$(jq -rn --arg p "charts/${name}" '$p|@uri')
+            if gh api --method PUT "/user/packages/container/${encoded}/visibility" -f visibility=public >/tmp/ghcr-vis.out 2>&1; then
+              echo "${name}: package visibility is public"
+            else
+              echo "::notice title=GHCR visibility::${name} was pushed. If helm pull without login fails, set the package to Public: https://github.com/users/${owner}/packages/container/package/${encoded}/settings"
+              cat /tmp/ghcr-vis.out || true
+            fi
+          done
 
       - name: Deploy to gh-pages
         if: steps.package.outputs.changed == 'true'

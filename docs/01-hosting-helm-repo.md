@@ -12,9 +12,7 @@ A **classic Helm chart repository** is:
 - Plus **packaged charts** (`.tgz` files), usually on the same host
 - Helm clients use `helm repo add` / `helm repo update` to discover charts from `index.yaml`
 
-> **Alternative:** Helm also supports **OCI registries** (same idea as container images: `helm push` / `helm install oci://...`). Many teams prefer OCI for one registry for images and charts. This document covers the **HTTP + index.yaml** model; see [Use OCI-based registries](https://helm.sh/docs/topics/registries/).
->
-> **Docker Hub:** For **`helm push`**, use **`oci://docker.io/<your-docker-id>`** and **nothing else** after the username (no chart name in the URL — Helm adds it from `Chart.yaml`). If you repeat the chart name in the path, Docker Hub sees an invalid repository name and you may get a **401** that looks like an auth problem. Details: [docs/04-helm-oci.md](04-helm-oci.md#docker-hub-hostname-vs-profile-url-vs-username).
+> **Also published as OCI.** The same chart versions are pushed to GHCR (`oci://ghcr.io/tycho-1/charts/<chart>`). This document covers the HTTP + `index.yaml` model. The GHCR step is [docs/05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md). General OCI behavior, including Docker Hub path rules, is [docs/04-helm-oci.md](04-helm-oci.md).
 
 ---
 
@@ -102,7 +100,7 @@ You **still** add chart folders in git the same way. Automation runs **`helm lin
 **This repository includes** [`.github/workflows/publish-helm.yml`](../.github/workflows/publish-helm.yml):
 
 - **Pull requests** targeting `main`: **`helm lint`** on every chart under **`charts/*/`** only (not **`starters/`**), and a check that fails if a chart changed without a **`version`** bump in its `Chart.yaml`.
-- **Pushes** to `main`: lint, package only chart **versions not yet on `gh-pages`**, merge them into the existing **`index.yaml`** (base URL `https://<owner>.github.io/<repo>/`), then deploy to the **`gh-pages`** branch via [peaceiris/actions-gh-pages](https://github.com/peaceiris/actions-gh-pages). Previously published versions are kept, so users pinned to an old version keep working.
+- **Pushes** to `main`: lint, package only chart **versions not yet on `gh-pages`**, merge them into the existing **`index.yaml`** (base URL `https://<owner>.github.io/<repo>/`), then deploy to the **`gh-pages`** branch via [peaceiris/actions-gh-pages](https://github.com/peaceiris/actions-gh-pages). Previously published versions are kept, so users pinned to an old version keep working. The same run **`helm push`**es any current chart version that is not yet on GHCR (`oci://ghcr.io/<owner>/charts/<name>`).
 
 **How the workflow is built** (triggers, jobs, `actions/checkout`, `setup-helm`, permissions, `GITHUB_TOKEN`, variables): [docs/02-publish-helm-workflow.md](02-publish-helm-workflow.md).
 
@@ -175,7 +173,7 @@ helm repo index ./charts --url https://your-domain.example.com/charts
 
 **Git and that folder:** The directory you use for packaging + indexing (e.g. `publish/`, `publish-charts-dir/`, `site/`) is **build output** (`index.yaml` + `*.tgz`). On **`main`**, keep it **out of git** (see **`.gitignore`** in this repo) unless you deliberately version packages. If you already committed that folder, remove it from tracking with `git rm -r --cached <dir>` and keep the directory gitignored.
 
-**CI vs local:** With **this repo’s [GitHub Action](../.github/workflows/publish-helm.yml)**, Helm runs **only in the runner**: it creates a temporary **`site/`** directory, then deploys **`index.yaml` + `*.tgz`** to the **`gh-pages`** branch. Nothing is required on **`main`** except chart **source** under **`charts/`**. If you publish **manually** (no CI), you build the same files locally in a ignored folder and upload them to your host yourself.
+**CI vs local:** With **this repo’s [GitHub Action](../.github/workflows/publish-helm.yml)**, Helm runs **only in the runner**: it creates a temporary **`site/`** directory, deploys **`index.yaml` + `*.tgz`** to the **`gh-pages`** branch, and **`helm push`**es chart versions missing from GHCR. Nothing is required on **`main`** except chart **source** under **`charts/`**. If you publish **manually** (no CI), you build the same files locally in a ignored folder and upload them to your host yourself.
 
 **Adding charts later:** `helm repo index` rebuilds the index from what it finds on disk. For an existing remote repo you can use **`helm repo index --merge`** to append without replacing everything—see `helm repo index --help`.
 
@@ -230,7 +228,7 @@ Typical pattern:
 - **Packaged charts + `index.yaml`** on `gh-pages` or a `docs/` folder, served at `https://<user>.github.io/<repo>/`.
 - Use **[helm/chart-releaser-action](https://github.com/helm/chart-releaser-action)** to tag releases, package charts, update `index.yaml`, and push to the Pages branch—reduces manual steps.
 
-**This repo:** see [Path B — GitHub Actions](#path-b--github-actions-automation) and [`.github/workflows/publish-helm.yml`](../.github/workflows/publish-helm.yml) for the on-push workflow (lint → package → index → `gh-pages`).
+**This repo:** see [Path B — GitHub Actions](#path-b--github-actions-automation) and [`.github/workflows/publish-helm.yml`](../.github/workflows/publish-helm.yml) for the on-push workflow (lint → package → index → `gh-pages`, and `helm push` to GHCR).
 
 ### What GitHub Pages and `gh-pages` are
 
@@ -333,12 +331,12 @@ helm install rel myrepo/my-chart --version 1.2.3
 ## Further reading
 
 - [docs/02-publish-helm-workflow.md](02-publish-helm-workflow.md) — step-by-step explanation of `.github/workflows/publish-helm.yml` (actions, variables, permissions)
-- [docs/05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md) — optional `.github/workflows/publish-helm-oci.yml` (Docker Hub **`helm push`** from Actions)
+- [docs/05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md) — GHCR **`helm push`** from the same publish workflow
 - [docs/06-migrate-to-oci.md](06-migrate-to-oci.md) — migration plan from classic **`index.yaml`** repo to OCI
 - [docs/07-artifact-hub.md](07-artifact-hub.md) — Artifact Hub: catalog versus hosting, and how a repository is registered
 - [starters/README.md](../starters/README.md) — chart starters vs **`charts/`** in this repo
 - [docs/08-microservices-helm-standardization.md](08-microservices-helm-standardization.md) — design note: standardize microservice charts with a few Helm starters
 - [The Chart Repository Guide](https://helm.sh/docs/topics/chart_repository/) — official structure, `index.yaml`, `helm repo index`
 - [Use OCI-based registries](https://helm.sh/docs/topics/registries/) — publishing charts as OCI artifacts
-- [docs/04-helm-oci.md](04-helm-oci.md) — Helm + OCI; Docker Hub **`helm push`** uses **`oci://docker.io/<username>`** only (see doc)
+- [docs/04-helm-oci.md](04-helm-oci.md) — Helm + OCI, including why Docker Hub **`helm push`** uses **`oci://docker.io/<username>`** only
 - [Chart Releaser](https://github.com/helm/chart-releaser) — CLI used by GitHub Actions for GitHub Pages repos
