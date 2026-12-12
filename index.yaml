@@ -16,4 +16,26 @@ entries:
     urls:
     - https://Tycho-1.github.io/helm-charts/example-0.1.0.tgz
     version: 0.1.0
-generated: "2026-11-05T18:13:31.035724987Z"
+  laravel:
+  - annotations:
+      artifacthub.io/changes: |
+        - kind: added
+          description: Initial Laravel chart for the official Nginx, queue worker, and scheduler layout
+    apiVersion: v2
+    appVersion: 13.x
+    created: "2026-12-12T19:03:48.177511484Z"
+    description: Production Laravel chart. Nginx and PHP-FPM (or Octane / FrankenPHP),
+      queue workers, scheduler, and migrations, following the Laravel deployment,
+      queue, and scheduling docs.
+    digest: 7c74a4a6912c5a06ca31ec6c72b96d698494322c5377bdbf32ca6865cdc5f46c
+    home: https://laravel.com/docs/deployment
+    keywords:
+    - laravel
+    - php
+    kubeVersion: '>=1.25.0-0'
+    name: laravel
+    type: application
+    urls:
+    - https://Tycho-1.github.io/helm-charts/laravel-0.1.0.tgz
+    version: 0.1.0
+generated: "2026-12-12T19:03:48.176058677Z"
