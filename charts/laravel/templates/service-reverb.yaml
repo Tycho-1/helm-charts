@@ -1,0 +1,26 @@
+{{- if .Values.reverb.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "laravel.componentName" (list . "reverb") }}
+  labels:
+    {{- include "laravel.labels" (dict "root" . "component" "reverb") | nindent 4 }}
+  {{- if or .Values.reverb.service.annotations .Values.commonAnnotations }}
+  annotations:
+    {{- with .Values.reverb.service.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- with .Values.commonAnnotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "laravel.selectorLabels" (dict "root" . "component" "reverb") | nindent 4 }}
+  ports:
+    - name: reverb
+      port: {{ .Values.reverb.service.port }}
+      targetPort: reverb
+      protocol: TCP
+{{- end }}
