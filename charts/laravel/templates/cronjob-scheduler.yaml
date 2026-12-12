@@ -1,0 +1,65 @@
+{{- if and .Values.scheduler.enabled (eq .Values.scheduler.mode "cron") }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "laravel.componentName" (list . "scheduler") }}
+  labels:
+    {{- include "laravel.labels" (dict "root" . "component" "scheduler") | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  schedule: {{ .Values.scheduler.schedule | quote }}
+  {{- with .Values.scheduler.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  concurrencyPolicy: {{ .Values.scheduler.concurrencyPolicy }}
+  startingDeadlineSeconds: {{ .Values.scheduler.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ .Values.scheduler.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.scheduler.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: {{ .Values.scheduler.backoffLimit }}
+      template:
+        metadata:
+          labels:
+            {{- include "laravel.podLabels" (dict "root" . "component" "scheduler") | nindent 12 }}
+          annotations:
+            {{- include "laravel.podAnnotations" (dict "root" . "defaultContainer" "scheduler") | nindent 12 }}
+        spec:
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          serviceAccountName: {{ include "laravel.serviceAccountName" . }}
+          terminationGracePeriodSeconds: {{ .Values.scheduler.terminationGracePeriodSeconds }}
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          initContainers:
+            {{- include "laravel.prepareInit" (dict "root" . "share" "" "optimize" false) | nindent 12 }}
+          containers:
+            - name: scheduler
+              image: {{ include "laravel.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              workingDir: {{ .Values.app.workdir | quote }}
+              command: ["php", "artisan", "schedule:run"]
+              securityContext:
+                {{- toYaml .Values.securityContext | nindent 16 }}
+              envFrom:
+                {{- include "laravel.envFrom" . | nindent 16 }}
+              {{- with .Values.extraEnv }}
+              env:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              resources:
+                {{- toYaml .Values.scheduler.resources | nindent 16 }}
+              volumeMounts:
+                {{- include "laravel.writableVolumeMounts" (dict "root" .) | nindent 16 }}
+          volumes:
+            {{- include "laravel.volumes" (dict "root" . "workload" "scheduler") | nindent 12 }}
+          {{- include "laravel.podScheduling" (dict "root" . "local" .Values.scheduler "component" "scheduler") | nindent 10 }}
+{{- end }}

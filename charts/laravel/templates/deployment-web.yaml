@@ -1,0 +1,181 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "laravel.componentName" (list . "web") }}
+  labels:
+    {{- include "laravel.labels" (dict "root" . "component" "web") | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if not .Values.web.autoscaling.enabled }}
+  replicas: {{ .Values.web.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: {{ .Values.web.revisionHistoryLimit }}
+  minReadySeconds: {{ .Values.web.minReadySeconds }}
+  selector:
+    matchLabels:
+      {{- include "laravel.selectorLabels" (dict "root" . "component" "web") | nindent 6 }}
+  strategy:
+    type: {{ .Values.web.strategy.type }}
+    {{- if eq .Values.web.strategy.type "RollingUpdate" }}
+    rollingUpdate:
+      {{- toYaml .Values.web.strategy.rollingUpdate | nindent 6 }}
+    {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "laravel.podLabels" (dict "root" . "component" "web") | nindent 8 }}
+      annotations:
+        {{- include "laravel.podAnnotations" (dict "root" . "nginx" (eq .Values.web.server "nginx") "defaultContainer" "php") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      serviceAccountName: {{ include "laravel.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ .Values.web.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        {{- $share := "" -}}
+        {{- if eq .Values.web.server "nginx" -}}
+        {{- $share = "/shared/public" -}}
+        {{- end }}
+        {{- include "laravel.prepareInit" (dict "root" . "share" $share) | nindent 8 }}
+        {{- include "laravel.migrateInit" . | nindent 8 }}
+      containers:
+        {{- if eq .Values.web.server "nginx" }}
+        - name: nginx
+          image: "{{ .Values.web.nginx.image.repository }}:{{ .Values.web.nginx.image.tag }}"
+          imagePullPolicy: {{ .Values.web.nginx.image.pullPolicy }}
+          command: ["sh", "-c", "mkdir -p /tmp/client_body /tmp/proxy /tmp/fastcgi /tmp/uwsgi /tmp/scgi && exec nginx -c /etc/nginx/laravel/nginx.conf"]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.web.nginx.port }}
+              protocol: TCP
+          {{- with .Values.web.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.web.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.web.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if gt (int .Values.web.preStopSleepSeconds) 0 }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep {{ .Values.web.preStopSleepSeconds }}; nginx -c /etc/nginx/laravel/nginx.conf -s quit; while kill -0 1 2>/dev/null; do sleep 1; done"]
+          {{- end }}
+          resources:
+            {{- toYaml .Values.web.nginx.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: public
+              mountPath: {{ .Values.app.workdir }}/public
+              readOnly: true
+            - name: storage-app
+              mountPath: {{ .Values.app.workdir }}/storage/app
+              readOnly: true
+            - name: nginx-config
+              mountPath: /etc/nginx/laravel
+              readOnly: true
+        {{- end }}
+        - name: php
+          image: {{ include "laravel.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          workingDir: {{ .Values.app.workdir | quote }}
+          {{- $phpCommand := include "laravel.webPhpCommand" . -}}
+          {{- if trim $phpCommand }}
+          command: {{ $phpCommand }}
+          {{- end }}
+          {{- with .Values.web.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            {{- if eq .Values.web.server "nginx" }}
+            - name: php-fpm
+              containerPort: {{ .Values.phpFpm.port }}
+              protocol: TCP
+            {{- else }}
+            - name: http
+              containerPort: {{ include "laravel.httpPort" . }}
+              protocol: TCP
+            {{- end }}
+          {{- if eq .Values.web.server "nginx" }}
+          startupProbe:
+            tcpSocket:
+              port: php-fpm
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          {{- with .Values.web.phpFpmProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- else }}
+          {{- with .Values.web.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.web.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.web.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- end }}
+          {{- if and (eq .Values.web.server "nginx") (gt (int .Values.web.preStopSleepSeconds) 0) }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep {{ .Values.web.preStopSleepSeconds }}; kill -QUIT 1; while kill -0 1 2>/dev/null; do sleep 1; done"]
+          {{- else if gt (int .Values.web.preStopSleepSeconds) 0 }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep {{ .Values.web.preStopSleepSeconds }}"]
+          {{- end }}
+          envFrom:
+            {{- include "laravel.envFrom" . | nindent 12 }}
+          {{- with .Values.extraEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "laravel.writableVolumeMounts" (dict "root" .) | nindent 12 }}
+            {{- if and (eq .Values.web.server "nginx") .Values.phpFpm.pool.enabled }}
+            - name: php-fpm-pool
+              mountPath: {{ .Values.phpFpm.pool.mountPath }}
+              subPath: zz-laravel.conf
+              readOnly: true
+            {{- end }}
+        {{- with .Values.extraContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- with .Values.web.extraContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      volumes:
+        {{- include "laravel.volumes" (dict "root" . "workload" "web") | nindent 8 }}
+      {{- include "laravel.podScheduling" (dict "root" . "local" .Values.web "component" "web") | nindent 6 }}

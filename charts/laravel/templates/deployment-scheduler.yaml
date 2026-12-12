@@ -1,0 +1,64 @@
+{{- if and .Values.scheduler.enabled (eq .Values.scheduler.mode "work") }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "laravel.componentName" (list . "scheduler") }}
+  labels:
+    {{- include "laravel.labels" (dict "root" . "component" "scheduler") | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: {{ .Values.scheduler.revisionHistoryLimit }}
+  selector:
+    matchLabels:
+      {{- include "laravel.selectorLabels" (dict "root" . "component" "scheduler") | nindent 6 }}
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        {{- include "laravel.podLabels" (dict "root" . "component" "scheduler") | nindent 8 }}
+      annotations:
+        {{- include "laravel.podAnnotations" (dict "root" . "defaultContainer" "scheduler") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      serviceAccountName: {{ include "laravel.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ .Values.scheduler.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        {{- include "laravel.prepareInit" (dict "root" . "share" "") | nindent 8 }}
+        {{- include "laravel.migrateInit" . | nindent 8 }}
+      containers:
+        - name: scheduler
+          image: {{ include "laravel.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          workingDir: {{ .Values.app.workdir | quote }}
+          command: ["php", "artisan", "schedule:work"]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          envFrom:
+            {{- include "laravel.envFrom" . | nindent 12 }}
+          {{- with .Values.extraEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.scheduler.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "laravel.writableVolumeMounts" (dict "root" .) | nindent 12 }}
+        {{- with .Values.extraContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      volumes:
+        {{- include "laravel.volumes" (dict "root" . "workload" "scheduler") | nindent 8 }}
+      {{- include "laravel.podScheduling" (dict "root" . "local" .Values.scheduler "component" "scheduler") | nindent 6 }}
+{{- end }}

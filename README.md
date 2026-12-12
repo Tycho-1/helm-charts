@@ -11,6 +11,7 @@ Personal Helm chart repository. The same chart versions are served from GitHub P
 | Chart | Description |
 |-------|-------------|
 | [example](charts/example) | Minimal demo chart (a single ConfigMap) |
+| [laravel](charts/laravel) | Laravel: Nginx and PHP-FPM, queue workers, scheduler, migrations |
 
 ## Usage
 

@@ -1,0 +1,30 @@
+{{- if and (eq .Values.web.server "nginx") .Values.phpFpm.pool.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "laravel.phpFpmConfigName" . }}
+  labels:
+    {{- include "laravel.labels" (dict "root" . "component" "web") | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  zz-laravel.conf: |
+    [global]
+    pid = /tmp/php-fpm.pid
+    error_log = /proc/self/fd/2
+    daemonize = no
+
+    [www]
+    listen = {{ .Values.phpFpm.port }}
+    listen.allowed_clients = 127.0.0.1
+    clear_env = no
+    pm = dynamic
+    pm.max_children = {{ .Values.phpFpm.pool.maxChildren }}
+    pm.start_servers = {{ .Values.phpFpm.pool.startServers }}
+    pm.min_spare_servers = {{ .Values.phpFpm.pool.minSpareServers }}
+    pm.max_spare_servers = {{ .Values.phpFpm.pool.maxSpareServers }}
+    catch_workers_output = yes
+    decorate_workers_output = no
+{{- end }}
