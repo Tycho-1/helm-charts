@@ -1,0 +1,80 @@
+{{- if .Values.workers.enabled }}
+{{- range $pool := .Values.workers.pools }}
+{{- $poolName := required "each workers.pools entry needs a name" $pool.name }}
+{{- $component := printf "worker-%s" $poolName }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "laravel.componentName" (list $ (printf "worker-%s" $poolName)) }}
+  labels:
+    {{- include "laravel.labels" (dict "root" $ "component" $component) | nindent 4 }}
+  {{- with $.Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- $hpa := $.Values.workers.autoscaling -}}
+  {{- if hasKey $pool "autoscaling" -}}{{- $hpa = $pool.autoscaling -}}{{- end -}}
+  {{- if not $hpa.enabled }}
+  replicas: {{ include "laravel.poolReplicas" (dict "root" $ "pool" $pool) }}
+  {{- end }}
+  revisionHistoryLimit: {{ $.Values.workers.revisionHistoryLimit }}
+  selector:
+    matchLabels:
+      {{- include "laravel.selectorLabels" (dict "root" $ "component" $component) | nindent 6 }}
+  strategy:
+    type: {{ $.Values.workers.strategy.type }}
+    {{- if eq $.Values.workers.strategy.type "RollingUpdate" }}
+    rollingUpdate:
+      {{- toYaml $.Values.workers.strategy.rollingUpdate | nindent 6 }}
+    {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "laravel.podLabels" (dict "root" $ "component" $component) | nindent 8 }}
+      annotations:
+        {{- include "laravel.podAnnotations" (dict "root" $ "defaultContainer" "worker") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      serviceAccountName: {{ include "laravel.serviceAccountName" $ }}
+      terminationGracePeriodSeconds: {{ $pool.terminationGracePeriodSeconds | default $.Values.workers.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml $.Values.podSecurityContext | nindent 8 }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        {{- include "laravel.prepareInit" (dict "root" $ "share" "") | nindent 8 }}
+        {{- include "laravel.migrateInit" $ | nindent 8 }}
+      containers:
+        - name: worker
+          image: {{ include "laravel.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          workingDir: {{ $.Values.app.workdir | quote }}
+          command: {{ include "laravel.queueWorkCommand" (dict "root" $ "pool" $pool) }}
+          securityContext:
+            {{- toYaml $.Values.securityContext | nindent 12 }}
+          envFrom:
+            {{- include "laravel.envFrom" $ | nindent 12 }}
+          {{- with $.Values.extraEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml ($pool.resources | default $.Values.workers.resources) | nindent 12 }}
+          volumeMounts:
+            {{- include "laravel.writableVolumeMounts" (dict "root" $) | nindent 12 }}
+        {{- with $.Values.extraContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- with $.Values.workers.extraContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      volumes:
+        {{- include "laravel.volumes" (dict "root" $ "workload" "worker") | nindent 8 }}
+      {{- include "laravel.podScheduling" (dict "root" $ "local" $.Values.workers "component" $component) | nindent 6 }}
+{{- end }}
+{{- end }}

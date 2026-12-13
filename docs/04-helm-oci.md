@@ -188,7 +188,19 @@ helm pull oci://registry.example.com/myteam/helm/myapp --version 1.0.0
 
 Use these to validate **`helm push`** / **`helm pull`** on your machine. Requires Helm **3.8+**; for **Docker Hub**, use **3.18.2+** (see the **401 troubleshooting** list under [Docker Hub](#docker-hub-hostname-vs-profile-url-vs-username) above).
 
-### Docker Hub (matches this repo’s CI workflow)
+### GHCR (this repo’s registry)
+
+CI pushes to **`oci://ghcr.io/<owner>/charts`**. Helm appends the chart name, so install and pull use the full path:
+
+```bash
+helm push example-0.1.0.tgz oci://ghcr.io/tycho-1/charts
+helm pull oci://ghcr.io/tycho-1/charts/example --version 0.1.0
+helm install myrelease oci://ghcr.io/tycho-1/charts/example --version 0.1.0
+```
+
+The workflow does this on merge to **`main`**. Login in CI is **`helm registry login ghcr.io`** with **`GITHUB_TOKEN`**. A public package needs no login to pull. See [docs/05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md).
+
+### Docker Hub (not used by this repo’s CI)
 
 Replace **`YOUR_DOCKER_ID`** and set a **[Docker Hub access token](https://docs.docker.com/security/for-developers/access-tokens/)** in the environment (not your account password if you use 2FA).
 
@@ -220,15 +232,15 @@ helm pull oci://localhost:5000/helm/example --version 0.1.0
 docker rm -f helm-registry
 ```
 
-### GitHub Actions (manual run)
+### This repository
 
-1. Add secrets **`DOCKERHUB_USERNAME`** and **`DOCKERHUB_TOKEN`** under **Settings → Secrets and variables → Actions**.
-2. **Actions → Helm push OCI → Run workflow** → **Chart** = **`example`** (folder name under **`charts/`**).
-3. Confirm the chart appears on Docker Hub.
+A merge to **`main`** pushes each current chart version that is not already on GHCR. No extra secret. Confirm with:
 
-For tag-based releases in a monorepo, use git tags like **`example-0.1.0`** (same **`name`** and **`version`** as in **`Chart.yaml`**). Tags such as **`v1.0.0`** do **not** trigger the OCI workflow.
+```bash
+helm pull oci://ghcr.io/tycho-1/charts/example --version 0.1.0
+```
 
-**Convention:** Keep each chart’s **folder name** under **`charts/`** the same as **`name:`** in **`Chart.yaml`** (for example folder **`example`**, name **`example`**). The manual workflow input is the folder name. The git tag uses **`name`** and **`version`** from **`Chart.yaml`**. Packaging uses the chart name, not the folder name.
+If that asks for a login, set the package visibility to **Public** once. Full behavior: [docs/05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md).
 
 ---
 
@@ -291,9 +303,9 @@ Use the same **`registry/repo:tag`** reference you would use to pull that chart 
 
 You can publish charts to an OCI registry from CI the same way you would locally: **`helm package`**, **`helm registry login`**, **`helm push oci://…`**.
 
-This repo includes an **optional** workflow **[`.github/workflows/publish-helm-oci.yml`](../.github/workflows/publish-helm-oci.yml)** that pushes to **Docker Hub** when you **run it manually** or push a **per-chart** git tag **`name-version`** (same **`name`** and **`version`** as in that chart’s **`Chart.yaml`**, e.g. **`payments-api-2.0.0`**) so **only that chart** is **`helm push`**’d in a monorepo. Unrelated tags (e.g. **`v1.0.0`**) do **not** trigger it. Set secrets **`DOCKERHUB_USERNAME`** and **`DOCKERHUB_TOKEN`**. Full details: [docs/05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md). Local smoke test: [Test locally (before CI)](#test-locally-before-ci).
+[`.github/workflows/publish-helm.yml`](../.github/workflows/publish-helm.yml) does both. On push to **`main`** it updates the GitHub Pages index and **`helm push`**es chart versions that are not yet at **`oci://ghcr.io/<owner>/charts`**. Login is **`GITHUB_TOKEN`** with **`packages: write`**. Full details: [docs/05-publish-helm-oci-workflow.md](05-publish-helm-oci-workflow.md). Local path examples: [Test locally (before CI)](#test-locally-before-ci).
 
-**Note:** That workflow is separate from **[`publish-helm.yml`](../.github/workflows/publish-helm.yml)** (GitHub Pages + HTTP repo). You can use **both** — classic **`index.yaml`** for `helm repo add` **and** OCI for `helm install oci://…`. Migrating off the classic repo: [docs/06-migrate-to-oci.md](06-migrate-to-oci.md).
+Classic **`helm repo add`** and **`helm install oci://…`** both stay valid. Moving consumers off the classic URL: [docs/06-migrate-to-oci.md](06-migrate-to-oci.md).
 
 ---
 
