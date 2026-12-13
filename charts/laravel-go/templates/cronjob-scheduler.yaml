@@ -1,0 +1,63 @@
+{{- if and .Values.scheduler.enabled (eq .Values.scheduler.mode "cron") }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "laravel-go.componentName" (list . "scheduler") }}
+  labels:
+    {{- include "laravel-go.labels" (dict "root" . "component" "scheduler") | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  schedule: {{ .Values.scheduler.schedule | quote }}
+  {{- with .Values.scheduler.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  concurrencyPolicy: {{ .Values.scheduler.concurrencyPolicy }}
+  startingDeadlineSeconds: {{ .Values.scheduler.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ .Values.scheduler.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.scheduler.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: {{ .Values.scheduler.backoffLimit }}
+      template:
+        metadata:
+          labels:
+            {{- include "laravel-go.podLabels" (dict "root" . "component" "scheduler") | nindent 12 }}
+          annotations:
+            {{- include "laravel-go.podAnnotations" (dict "root" . "defaultContainer" "scheduler") | nindent 12 }}
+        spec:
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          serviceAccountName: {{ include "laravel-go.serviceAccountName" . }}
+          terminationGracePeriodSeconds: {{ .Values.scheduler.terminationGracePeriodSeconds }}
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: scheduler
+              image: {{ include "laravel-go.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              workingDir: {{ .Values.app.workdir | quote }}
+              command: [{{ .Values.app.binary | quote }}, "schedule:run"]
+              securityContext:
+                {{- toYaml .Values.securityContext | nindent 16 }}
+              envFrom:
+                {{- include "laravel-go.envFrom" . | nindent 16 }}
+              {{- with .Values.extraEnv }}
+              env:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              resources:
+                {{- toYaml .Values.scheduler.resources | nindent 16 }}
+              volumeMounts:
+                {{- include "laravel-go.volumeMounts" (dict "root" .) | nindent 16 }}
+          volumes:
+            {{- include "laravel-go.volumes" (dict "root" . "workload" "scheduler") | nindent 12 }}
+          {{- include "laravel-go.podScheduling" (dict "root" . "local" .Values.scheduler "component" "scheduler") | nindent 10 }}
+{{- end }}

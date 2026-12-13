@@ -1,0 +1,16 @@
+apiVersion: v2
+name: laravel-go
+description: Production Laravel Go chart. One binary for HTTP, queue workers, a single scheduler, and migrations, following the Laravel Go deployment, queues, and scheduling docs.
+type: application
+version: 0.1.0
+appVersion: "0.x"
+kubeVersion: ">=1.25.0-0"
+keywords:
+  - laravel
+  - go
+  - golang
+home: https://laravel.com/go/docs/deployment
+annotations:
+  artifacthub.io/changes: |
+    - kind: added
+      description: Initial Laravel Go chart for the documented binary, queue worker, and scheduler layout
