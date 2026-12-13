@@ -12,3 +12,4 @@ Read in this order.
 | 06 | [Migrating a Helm chart repository to OCI](06-migrate-to-oci.md) | Moving consumers from the classic repository to OCI |
 | 07 | [Artifact Hub](07-artifact-hub.md) | Registering the published repository |
 | 08 | [Microservice chart standardization](08-microservices-helm-standardization.md) | Design note on starters for many service charts |
+| 11 | [Laravel Go chart architecture](11-laravel-go-chart-architecture.md) | Why the Laravel Go chart uses each Kubernetes resource, with diagrams |

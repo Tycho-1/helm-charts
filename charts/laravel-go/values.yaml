@@ -1,0 +1,374 @@
+# Production Laravel Go chart.
+# Layout follows https://laravel.com/go/docs/deployment , /queues , and /scheduling.
+# The image is one binary. It serves HTTP itself. There is no Nginx and no PHP-FPM.
+# Replace image, DATABASE_URL, and APP_KEY before installing.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Application image. It is not published by this chart.
+# Contract (README): non-root UID matches podSecurityContext, binary at app.binary,
+# public/ and storage/ next to it under app.workdir. A distroless image has no shell.
+image:
+  repository: example.invalid/laravel-go
+  tag: replace-me
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# The deployment doc starts the binary from the directory that contains public/ and storage/.
+# Distroless nonroot is UID 65532. Match podSecurityContext to the image user.
+app:
+  workdir: /app
+  binary: /app/app
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+serviceAccount:
+  create: true
+  automount: false
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+commonLabels: {}
+commonAnnotations: {}
+
+# Non-secret environment. Every key overrides the image's .env.
+# Host environment wins over a .env file (configuration doc).
+# APP_DEBUG=false is required in production:
+# https://laravel.com/go/docs/deployment#environment-configuration
+# DATABASE_URL here has no password. Put the real URL, and APP_KEY, in the secret
+# so the secret's value wins (envFrom lists the secret after this ConfigMap).
+config:
+  env:
+    APP_NAME: Laravel
+    APP_ENV: production
+    APP_DEBUG: "false"
+    APP_URL: https://app.example.com
+    # Framework default channel. Containers collect stderr.
+    # https://laravel.com/go/docs/logging
+    LOG_CHANNEL: stderr
+    LOG_LEVEL: info
+    LOG_FORMAT: text
+    # Deployment example is PostgreSQL. The chart does not run the database.
+    DATABASE_URL: postgres://app@postgres.example.invalid:5432/app
+    # Cookie sessions are per browser, so any web pod can serve the next request.
+    SESSION_DRIVER: cookie
+    # memory is the framework default and is per process. Locks (OnOneRunner,
+    # WithoutOverlapping, schedule:interrupt, queue:restart) need a shared store.
+    # https://laravel.com/go/docs/scheduling#running-on-one-runner
+    CACHE_STORE: database
+    # database when DATABASE_URL is set; otherwise the framework uses sync, which
+    # runs jobs inside the web request. https://laravel.com/go/docs/configuration
+    QUEUE_CONNECTION: database
+    # local is storage/app/private on this pod. The deployment doc says to keep
+    # uploads on an S3-compatible disk in production.
+    FILESYSTEM_DISK: local
+
+extraEnv: []
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+# Sidecars on Deployments only. A sidecar that never exits would hold the migrate
+# Job and the scheduler CronJob open until the deadline.
+extraContainers: []
+
+# APP_KEY and the real DATABASE_URL. Prefer externalSecret in production.
+existingSecret: ""
+secret:
+  enabled: false
+  name: ""
+  annotations: {}
+  stringData: {}
+  # stringData:
+  #   APP_KEY: "base64:replace-me"
+  #   DATABASE_URL: "postgres://app:secret@postgres.example.invalid:5432/app"
+
+# https://external-secrets.io/
+externalSecret:
+  enabled: false
+  apiVersion: external-secrets.io/v1
+  refreshInterval: 1h
+  annotations: {}
+  secretStoreRef:
+    name: ""
+    kind: SecretStore
+  target:
+    name: ""
+    creationPolicy: Owner
+  data: []
+  dataFrom: []
+
+# ./app migrate --force before the new binary serves traffic.
+# Go holds a database lock, so two migrators still apply each migration once.
+# https://laravel.com/go/docs/deployment#running-migrations
+migrate:
+  enabled: true
+  # hook runs before install/upgrade. init runs in each new long-lived pod.
+  strategy: hook
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  force: true
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  extraArgs: []
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+# Shared upload disk. Leave disabled and use FILESYSTEM_DISK=s3 when web has
+# more than one pod. ReadWriteOnce is rejected when more than one pod would mount it.
+persistence:
+  enabled: false
+  annotations: {}
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 8Gi
+  mountWorkloads:
+    - web
+
+topologySpread:
+  enabled: true
+  constraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+runtimeClassName: ""
+
+istio:
+  enabled: false
+  sidecarInjectAnnotation: "true"
+  revision: ""
+  podAnnotations: {}
+
+# --- Web: the binary with no arguments, listening on every interface. ---
+# https://laravel.com/go/docs/deployment#running-the-server
+web:
+  replicaCount: 2
+  revisionHistoryLimit: 5
+  minReadySeconds: 10
+  # Must be greater than shutdownTimeoutSeconds plus preStopSleepSeconds.
+  terminationGracePeriodSeconds: 30
+  # 0 keeps distroless images working (they have no sleep binary).
+  # Set this only when the image includes sleep, so endpoints drop the pod first.
+  preStopSleepSeconds: 0
+  host: 0.0.0.0
+  port: 8000
+  # A little below terminationGracePeriodSeconds. Default in the framework is 20.
+  shutdownTimeoutSeconds: 20
+  # Framework default. 0 disables the limit.
+  maxConnections: 8192
+  # Load balancer health route. Change it only if the app moves the route.
+  healthPath: /up
+  command: []
+  args: []
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  # Readiness is /up, the URL the deployment doc gives the load balancer.
+  # Liveness is TCP so a later health check that pings the database does not restart pods.
+  startupProbe:
+    httpGet:
+      path: /up
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 30
+  readinessProbe:
+    httpGet:
+      path: /up
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  livenessProbe:
+    tcpSocket:
+      port: http
+    periodSeconds: 20
+    timeoutSeconds: 3
+    failureThreshold: 3
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 75
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  extraContainers: []
+
+service:
+  type: ClusterIP
+  port: 80
+  portName: http
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: app.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+httpRoute:
+  enabled: false
+  annotations: {}
+  parentRefs:
+    - name: example-gateway
+      namespace: default
+      sectionName: http
+  hostnames:
+    - app.example.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+
+# --- Queues. The production unit in the queues doc. ---
+# ./app queue:work --concurrency=4
+# SIGTERM stops new jobs and waits for in-flight jobs.
+# terminationGracePeriodSeconds is TimeoutStopSec: more than twice the longest job Timeout.
+# A new image rolls the Deployment. That is queue:restart when the process manager
+# replaces the binary. https://laravel.com/go/docs/queues#running-workers-in-production
+workers:
+  enabled: true
+  connection: database
+  concurrency: 4
+  sleep: 3
+  # 0 omits the flag. The framework default is no limit.
+  maxTime: 0
+  maxJobs: 0
+  stopWhenEmpty: false
+  queues: ""
+  # Longest job Timeout in the app, in seconds. Not a CLI flag.
+  # Grace must be greater than twice this value.
+  jobTimeoutSeconds: 60
+  replicaCount: 1
+  terminationGracePeriodSeconds: 150
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 80
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  # One Deployment per entry. name is a lowercase DNS label.
+  # Optional keys: replicaCount, connection, queues, concurrency, sleep, maxTime,
+  # maxJobs, stopWhenEmpty, extraArgs, resources, terminationGracePeriodSeconds,
+  # jobTimeoutSeconds, autoscaling.
+  pools:
+    - name: default
+  extraContainers: []
+
+# One scheduler. The docs require a single cron entry.
+# https://laravel.com/go/docs/scheduling#running-the-scheduler
+# Due tasks in that minute run together inside this one process.
+# mode work is the long-running schedule:work process (one replica).
+scheduler:
+  enabled: true
+  mode: cron
+  schedule: "* * * * *"
+  # Set only on Kubernetes >= 1.27. The app still decides what is due.
+  timeZone: ""
+  concurrencyPolicy: Forbid
+  # The scheduler does not catch up minutes it missed. 60 drops a late start
+  # instead of firing a stack of old minutes.
+  startingDeadlineSeconds: 60
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  backoffLimit: 1
+  # Sub-minute tasks keep schedule:run until the minute ends, on the binary that
+  # started it. Turn this on so the new binary runs schedule:interrupt after
+  # migrate. The signal needs CACHE_STORE database or redis, not memory.
+  # https://laravel.com/go/docs/scheduling#interrupting-sub-minute-tasks
+  interruptOnDeploy: false
+  replicaCount: 1
+  revisionHistoryLimit: 5
+  terminationGracePeriodSeconds: 60
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+# reverb:start is a single process for local development. The websockets doc
+# says it does not scale across servers. This chart does not run it.
+# Point REVERB_HOST at managed Reverb when the app broadcasts.
+
+networkPolicy:
+  enabled: false
+  ingress: []
+  egress: []
+  # TCP ports to any destination (Postgres, MySQL, Redis, HTTPS).
+  egressPorts:
+    - 3306
+    - 5432
+    - 6379
+    - 443

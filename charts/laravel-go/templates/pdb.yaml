@@ -1,0 +1,61 @@
+{{- $webReplicas := int .Values.web.replicaCount -}}
+{{- if .Values.web.autoscaling.enabled -}}
+{{- $webReplicas = int .Values.web.autoscaling.minReplicas -}}
+{{- end -}}
+{{- if and .Values.web.podDisruptionBudget.enabled (gt $webReplicas 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "laravel-go.componentName" (list . "web") }}
+  labels:
+    {{- include "laravel-go.labels" (dict "root" . "component" "web") | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.web.podDisruptionBudget.maxUnavailable }}
+  maxUnavailable: {{ . }}
+  {{- else }}
+  minAvailable: {{ .Values.web.podDisruptionBudget.minAvailable | default 1 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "laravel-go.selectorLabels" (dict "root" . "component" "web") | nindent 6 }}
+{{- end }}
+{{- if and .Values.workers.enabled .Values.workers.podDisruptionBudget.enabled }}
+{{- range $pool := .Values.workers.pools }}
+{{- $poolName := required "each workers.pools entry needs a name" $pool.name -}}
+{{- $component := printf "worker-%s" $poolName -}}
+{{- $replicas := int (include "laravel-go.poolReplicas" (dict "root" $ "pool" $pool)) -}}
+{{- $hpa := $.Values.workers.autoscaling -}}
+{{- if hasKey $pool "autoscaling" -}}
+{{- $hpa = $pool.autoscaling -}}
+{{- end -}}
+{{- if $hpa.enabled -}}
+{{- $replicas = int $hpa.minReplicas -}}
+{{- end -}}
+{{- if gt $replicas 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "laravel-go.componentName" (list $ (printf "worker-%s" $poolName)) }}
+  labels:
+    {{- include "laravel-go.labels" (dict "root" $ "component" $component) | nindent 4 }}
+  {{- with $.Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $.Values.workers.podDisruptionBudget.maxUnavailable }}
+  maxUnavailable: {{ . }}
+  {{- else }}
+  minAvailable: {{ $.Values.workers.podDisruptionBudget.minAvailable | default 1 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "laravel-go.selectorLabels" (dict "root" $ "component" $component) | nindent 6 }}
+{{- end }}
+{{- end }}
+{{- end }}

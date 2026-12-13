@@ -11,6 +11,7 @@ Personal Helm chart repository, served from GitHub Pages.
 | Chart | Description |
 |-------|-------------|
 | [example](charts/example) | Minimal demo chart (a single ConfigMap) |
+| [laravel-go](charts/laravel-go) | Laravel Go: one HTTP binary, queue workers, scheduler, migrations |
 
 ## Usage
 

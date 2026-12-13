@@ -1,0 +1,137 @@
+{{- $modes := list "cron" "work" -}}
+{{- if not (has .Values.scheduler.mode $modes) }}
+{{- fail "scheduler.mode must be cron or work" }}
+{{- end }}
+{{- if and .Values.scheduler.enabled (eq .Values.scheduler.mode "work") (ne (int .Values.scheduler.replicaCount) 1) }}
+{{- fail "scheduler.mode work runs one process. Set scheduler.replicaCount to 1." }}
+{{- end }}
+{{- if and .Values.scheduler.interruptOnDeploy (ne .Values.scheduler.mode "cron") }}
+{{- fail "scheduler.interruptOnDeploy stops an in-progress schedule:run. It applies when scheduler.mode is cron." }}
+{{- end }}
+{{- $migrateStrategies := list "hook" "init" -}}
+{{- if not (has .Values.migrate.strategy $migrateStrategies) }}
+{{- fail "migrate.strategy must be hook or init" }}
+{{- end }}
+{{- if and .Values.secret.enabled .Values.externalSecret.enabled }}
+{{- if eq (include "laravel-go.secretName" .) (include "laravel-go.externalSecretTargetName" .) }}
+{{- fail "secret.enabled and externalSecret.enabled write the same Secret. Set externalSecret.target.name or disable one of them." }}
+{{- end }}
+{{- end }}
+{{- if and .Values.secret.enabled .Values.existingSecret (eq .Values.existingSecret (include "laravel-go.secretName" .)) }}
+{{- fail "existingSecret and secret.enabled use the same Secret name." }}
+{{- end }}
+{{- if and .Values.existingSecret .Values.externalSecret.enabled (eq .Values.existingSecret (include "laravel-go.externalSecretTargetName" .)) }}
+{{- fail "existingSecret and externalSecret write the same Secret." }}
+{{- end }}
+{{- if and .Values.externalSecret.enabled (not .Values.externalSecret.secretStoreRef.name) }}
+{{- fail "externalSecret.enabled requires externalSecret.secretStoreRef.name" }}
+{{- end }}
+{{- if and .Values.workers.enabled (not .Values.workers.pools) }}
+{{- fail "workers.enabled requires at least one workers.pools entry" }}
+{{- end }}
+{{- with .Values.web.startupProbe.httpGet }}
+{{- if ne .path $.Values.web.healthPath }}
+{{- fail "web.startupProbe.httpGet.path must match web.healthPath" }}
+{{- end }}
+{{- end }}
+{{- with .Values.web.readinessProbe.httpGet }}
+{{- if ne .path $.Values.web.healthPath }}
+{{- fail "web.readinessProbe.httpGet.path must match web.healthPath" }}
+{{- end }}
+{{- end }}
+{{- $webStop := add (int .Values.web.shutdownTimeoutSeconds) (int .Values.web.preStopSleepSeconds) -}}
+{{- if le (int .Values.web.terminationGracePeriodSeconds) $webStop }}
+{{- fail "web.terminationGracePeriodSeconds must be greater than shutdownTimeoutSeconds plus preStopSleepSeconds, so SIGTERM can finish in-flight requests" }}
+{{- end }}
+{{- if and .Values.web.autoscaling.enabled .Values.web.autoscaling.targetCPUUtilizationPercentage (not (dig "requests" "cpu" "" .Values.web.resources)) }}
+{{- fail "web.autoscaling requires web.resources.requests.cpu" }}
+{{- end }}
+{{- if and .Values.web.autoscaling.enabled .Values.web.autoscaling.targetMemoryUtilizationPercentage (not (dig "requests" "memory" "" .Values.web.resources)) }}
+{{- fail "web.autoscaling.targetMemoryUtilizationPercentage requires web.resources.requests.memory" }}
+{{- end }}
+{{- if and .Values.web.autoscaling.enabled (not .Values.web.autoscaling.targetCPUUtilizationPercentage) (not .Values.web.autoscaling.targetMemoryUtilizationPercentage) }}
+{{- fail "web.autoscaling needs targetCPUUtilizationPercentage or targetMemoryUtilizationPercentage" }}
+{{- end }}
+{{- $cache := index .Values.config.env "CACHE_STORE" | default "memory" | toString -}}
+{{- if and .Values.scheduler.interruptOnDeploy (eq $cache "memory") }}
+{{- fail "scheduler.interruptOnDeploy signals through the cache. Set CACHE_STORE to database or redis. memory is per process." }}
+{{- end }}
+{{- if .Values.workers.enabled }}
+{{- range .Values.workers.pools }}
+{{- $name := required "each workers.pools entry needs a name" .name }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $name) }}
+{{- fail (printf "workers.pools name %q must be a lowercase DNS label" $name) }}
+{{- end }}
+{{- $jobTimeout := $.Values.workers.jobTimeoutSeconds -}}
+{{- if hasKey . "jobTimeoutSeconds" -}}{{- $jobTimeout = .jobTimeoutSeconds -}}{{- end -}}
+{{- $grace := $.Values.workers.terminationGracePeriodSeconds -}}
+{{- if hasKey . "terminationGracePeriodSeconds" -}}{{- $grace = .terminationGracePeriodSeconds -}}{{- end -}}
+{{- if and (gt (int $jobTimeout) 0) (le (int $grace) (mul (int $jobTimeout) 2)) }}
+{{- fail (printf "worker pool %s: terminationGracePeriodSeconds (%v) must be more than twice jobTimeoutSeconds (%v). The queues doc needs that so a job's Failed method can still run." $name $grace $jobTimeout) }}
+{{- end }}
+{{- $hpa := $.Values.workers.autoscaling -}}
+{{- if hasKey . "autoscaling" -}}{{- $hpa = .autoscaling -}}{{- end -}}
+{{- if $hpa.enabled }}
+{{- if or (not (hasKey $hpa "minReplicas")) (not (hasKey $hpa "maxReplicas")) }}
+{{- fail (printf "worker pool %s autoscaling needs minReplicas and maxReplicas" $name) }}
+{{- end }}
+{{- if and (not $hpa.targetCPUUtilizationPercentage) (not $hpa.targetMemoryUtilizationPercentage) }}
+{{- fail (printf "worker pool %s autoscaling needs a CPU or memory target" $name) }}
+{{- end }}
+{{- end }}
+{{- if and $hpa.enabled $hpa.targetCPUUtilizationPercentage }}
+{{- $resources := .resources | default $.Values.workers.resources -}}
+{{- if not (dig "requests" "cpu" "" $resources) }}
+{{- fail (printf "worker pool %s autoscaling requires resources.requests.cpu" $name) }}
+{{- end }}
+{{- end }}
+{{- if and $hpa.enabled $hpa.targetMemoryUtilizationPercentage }}
+{{- $resources := .resources | default $.Values.workers.resources -}}
+{{- if not (dig "requests" "memory" "" $resources) }}
+{{- fail (printf "worker pool %s autoscaling requires resources.requests.memory" $name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and .Values.persistence.enabled (not (has "ReadWriteMany" .Values.persistence.accessModes)) }}
+{{- if gt (len .Values.persistence.mountWorkloads) 1 }}
+{{- fail "persistence is single-pod (no ReadWriteMany) but mountWorkloads lists more than one workload. Use object storage or ReadWriteMany." }}
+{{- end }}
+{{- if and (has "web" .Values.persistence.mountWorkloads) (or (and (not .Values.web.autoscaling.enabled) (gt (int .Values.web.replicaCount) 1)) (and .Values.web.autoscaling.enabled (gt (int .Values.web.autoscaling.maxReplicas) 1))) }}
+{{- fail "More than one web pod cannot mount a ReadWriteOnce volume. Use FILESYSTEM_DISK=s3 or ReadWriteMany." }}
+{{- end }}
+{{- if and .Values.migrate.enabled (eq .Values.migrate.strategy "hook") (has "migrate" .Values.persistence.mountWorkloads) }}
+{{- fail "A migrate hook runs before the PVC exists. Drop migrate from persistence.mountWorkloads or set migrate.strategy to init." }}
+{{- end }}
+{{- end }}
+{{- if and .Values.persistence.enabled .Values.workers.enabled (has "worker" .Values.persistence.mountWorkloads) (not (has "ReadWriteMany" .Values.persistence.accessModes)) }}
+{{- range .Values.workers.pools }}
+{{- $replicas := .replicaCount | default $.Values.workers.replicaCount -}}
+{{- $poolHpa := $.Values.workers.autoscaling -}}
+{{- if hasKey . "autoscaling" -}}{{- $poolHpa = .autoscaling -}}{{- end -}}
+{{- if and $poolHpa.enabled $poolHpa.maxReplicas -}}
+{{- $replicas = $poolHpa.maxReplicas -}}
+{{- end -}}
+{{- if gt (int $replicas) 1 }}
+{{- fail "A worker pool with more than one replica cannot mount a ReadWriteOnce volume." }}
+{{- end }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "laravel-go.configMapName" . }}
+  labels:
+    {{- include "laravel-go.labels" . | nindent 4 }}
+  {{- $hook := include "laravel-go.preHookAnnotations" . -}}
+  {{- if or (trim $hook) .Values.commonAnnotations }}
+  annotations:
+    {{- $hook | nindent 4 }}
+    {{- with .Values.commonAnnotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+data:
+  {{- range $key, $value := .Values.config.env }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
