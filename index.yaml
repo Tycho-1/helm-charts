@@ -38,4 +38,27 @@ entries:
     urls:
     - https://Tycho-1.github.io/helm-charts/laravel-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-12T19:03:48.176058677Z"
+  laravel-go:
+  - annotations:
+      artifacthub.io/changes: |
+        - kind: added
+          description: Initial Laravel Go chart for the documented binary, queue worker, and scheduler layout
+    apiVersion: v2
+    appVersion: 0.x
+    created: "2026-12-13T18:50:23.843870451Z"
+    description: Production Laravel Go chart. One binary for HTTP, queue workers,
+      a single scheduler, and migrations, following the Laravel Go deployment, queues,
+      and scheduling docs.
+    digest: c3c6694bd182c6725e1601dd1adbb358bf90ad7e8cd86b83bda970c53a079d6e
+    home: https://laravel.com/go/docs/deployment
+    keywords:
+    - laravel
+    - go
+    - golang
+    kubeVersion: '>=1.25.0-0'
+    name: laravel-go
+    type: application
+    urls:
+    - https://Tycho-1.github.io/helm-charts/laravel-go-0.1.0.tgz
+    version: 0.1.0
+generated: "2026-12-13T18:50:23.84238749Z"
