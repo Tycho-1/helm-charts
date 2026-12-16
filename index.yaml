@@ -1,5 +1,26 @@
 apiVersion: v1
 entries:
+  django:
+  - annotations:
+      artifacthub.io/changes: |
+        - kind: added
+          description: Initial Django chart for the Gunicorn or Uvicorn layout, with PostgreSQL as the default database
+    apiVersion: v2
+    appVersion: "6.1"
+    created: "2026-12-16T21:07:55.432676915Z"
+    description: Production Django chart. Gunicorn or Uvicorn, migrations, and database-session
+      cleanup, following the Django deployment checklist. Celery is optional.
+    digest: 9407357d46121028d55e4ee81fd76569ae8e3bf074bd0510ae8950b316918fbe
+    home: https://docs.djangoproject.com/en/6.1/howto/deployment/
+    keywords:
+    - django
+    - python
+    kubeVersion: '>=1.25.0-0'
+    name: django
+    type: application
+    urls:
+    - https://Tycho-1.github.io/helm-charts/django-0.1.0.tgz
+    version: 0.1.0
   example:
   - annotations:
       artifacthub.io/changes: |
@@ -61,4 +82,4 @@ entries:
     urls:
     - https://Tycho-1.github.io/helm-charts/laravel-go-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-13T18:50:23.84238749Z"
+generated: "2026-12-16T21:07:55.43127725Z"
