@@ -1,0 +1,142 @@
+{{- $servers := list "gunicorn" "uvicorn" -}}
+{{- if not (has .Values.web.server $servers) }}
+{{- fail "web.server must be gunicorn or uvicorn" }}
+{{- end }}
+{{- $migrateStrategies := list "hook" "init" -}}
+{{- if not (has .Values.migrate.strategy $migrateStrategies) }}
+{{- fail "migrate.strategy must be hook or init" }}
+{{- end }}
+{{- if and .Values.clearsessions.enabled .Values.clearsessions.timeZone (semverCompare "<1.27.0-0" .Capabilities.KubeVersion.Version) }}
+{{- fail "clearsessions.timeZone requires Kubernetes 1.27 or newer" }}
+{{- end }}
+{{- if .Values.rabbitmq.enabled }}
+{{- $replicas := int .Values.rabbitmq.replicas -}}
+{{- if or (lt $replicas 0) (and (gt $replicas 0) (eq (mod $replicas 2) 0)) }}
+{{- fail "rabbitmq.replicas must be 0 or an odd number (1, 3, 5, ...). The RabbitMQ Cluster Operator rejects even replica counts, and it can pause at 0." }}
+{{- end }}
+{{- end }}
+{{- if le (int .Values.web.terminationGracePeriodSeconds) (int .Values.web.gracefulTimeoutSeconds) }}
+{{- fail "web.terminationGracePeriodSeconds must be greater than web.gracefulTimeoutSeconds so Gunicorn or Uvicorn can finish in-flight requests" }}
+{{- end }}
+{{- if lt (int .Values.web.workers) 1 }}
+{{- fail "web.workers must be at least 1" }}
+{{- end }}
+{{- if and .Values.web.readinessPath (not (hasPrefix "/" .Values.web.readinessPath)) }}
+{{- fail "web.readinessPath must start with /" }}
+{{- end }}
+{{- if and .Values.web.readinessPath (not .Values.web.probeHost) }}
+{{- fail "web.readinessPath requires web.probeHost. Django rejects the pod IP because it is not in ALLOWED_HOSTS, so the probe must send a Host the app allows." }}
+{{- end }}
+{{- if and .Values.secret.enabled .Values.externalSecret.enabled }}
+{{- if eq (include "django.secretName" .) (include "django.externalSecretTargetName" .) }}
+{{- fail "secret.enabled and externalSecret.enabled write the same Secret. Set externalSecret.target.name or disable one of them." }}
+{{- end }}
+{{- end }}
+{{- if and .Values.secret.enabled .Values.existingSecret (eq .Values.existingSecret (include "django.secretName" .)) }}
+{{- fail "existingSecret and secret.enabled use the same Secret name." }}
+{{- end }}
+{{- if and .Values.existingSecret .Values.externalSecret.enabled (eq .Values.existingSecret (include "django.externalSecretTargetName" .)) }}
+{{- fail "existingSecret and externalSecret write the same Secret." }}
+{{- end }}
+{{- if and .Values.externalSecret.enabled (not .Values.externalSecret.secretStoreRef.name) }}
+{{- fail "externalSecret.enabled requires externalSecret.secretStoreRef.name" }}
+{{- end }}
+{{- $webCPU := dig "targetCPUUtilizationPercentage" 0 .Values.web.autoscaling -}}
+{{- $webMemory := dig "targetMemoryUtilizationPercentage" 0 .Values.web.autoscaling -}}
+{{- if and .Values.web.autoscaling.enabled $webCPU (not (dig "requests" "cpu" "" .Values.web.resources)) }}
+{{- fail "web.autoscaling requires web.resources.requests.cpu" }}
+{{- end }}
+{{- if and .Values.web.autoscaling.enabled $webMemory (not (dig "requests" "memory" "" .Values.web.resources)) }}
+{{- fail "web.autoscaling memory target requires web.resources.requests.memory" }}
+{{- end }}
+{{- if and .Values.web.autoscaling.enabled (not $webCPU) (not $webMemory) }}
+{{- fail "web.autoscaling needs a CPU or memory target" }}
+{{- end }}
+{{- if and .Values.celery.beat.enabled (not .Values.celery.enabled) }}
+{{- fail "celery.beat.enabled requires celery.enabled" }}
+{{- end }}
+{{- if and .Values.celery.beat.enabled (ne (int .Values.celery.beat.replicaCount) 1) }}
+{{- fail "celery beat runs one process. Set celery.beat.replicaCount to 1." }}
+{{- end }}
+{{- if and .Values.celery.enabled (not .Values.celery.pools) }}
+{{- fail "celery.enabled requires at least one celery.pools entry" }}
+{{- end }}
+{{- if .Values.celery.enabled }}
+{{- range .Values.celery.pools }}
+{{- $name := required "each celery.pools entry needs a name" .name }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $name) }}
+{{- fail (printf "celery.pools name %q must be a lowercase DNS label" $name) }}
+{{- end }}
+{{- if gt (len (printf "worker-%s" $name)) 48 }}
+{{- fail (printf "celery pool name %q is too long" $name) }}
+{{- end }}
+{{- $grace := .terminationGracePeriodSeconds | default $.Values.celery.terminationGracePeriodSeconds -}}
+{{- if and (gt (int $.Values.celery.timeLimitSeconds) 0) (le (int $grace) (int $.Values.celery.timeLimitSeconds)) }}
+{{- fail (printf "celery pool %s termination grace must be greater than celery.timeLimitSeconds" $name) }}
+{{- end }}
+{{- $hpa := $.Values.celery.autoscaling -}}
+{{- if hasKey . "autoscaling" -}}{{- $hpa = .autoscaling -}}{{- end -}}
+{{- if $hpa.enabled }}
+{{- if or (not (hasKey $hpa "minReplicas")) (not (hasKey $hpa "maxReplicas")) }}
+{{- fail (printf "celery pool %s autoscaling needs minReplicas and maxReplicas" $name) }}
+{{- end }}
+{{- end }}
+{{- if and $hpa.enabled (not (dig "targetCPUUtilizationPercentage" 0 $hpa)) (not (dig "targetMemoryUtilizationPercentage" 0 $hpa)) }}
+{{- fail (printf "celery pool %s autoscaling needs a CPU or memory target" $name) }}
+{{- end }}
+{{- if and $hpa.enabled (dig "targetCPUUtilizationPercentage" 0 $hpa) }}
+{{- $resources := .resources | default $.Values.celery.resources -}}
+{{- if not (dig "requests" "cpu" "" $resources) }}
+{{- fail (printf "celery pool %s autoscaling requires resources.requests.cpu" $name) }}
+{{- end }}
+{{- end }}
+{{- if and $hpa.enabled (dig "targetMemoryUtilizationPercentage" 0 $hpa) }}
+{{- $memResources := .resources | default $.Values.celery.resources -}}
+{{- if not (dig "requests" "memory" "" $memResources) }}
+{{- fail (printf "celery pool %s autoscaling requires resources.requests.memory" $name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and .Values.persistence.enabled (not (has "ReadWriteMany" .Values.persistence.accessModes)) }}
+{{- if gt (len .Values.persistence.mountWorkloads) 1 }}
+{{- fail "persistence is single-pod (no ReadWriteMany) but mountWorkloads lists more than one workload. Use object storage or ReadWriteMany." }}
+{{- end }}
+{{- if and (has "web" .Values.persistence.mountWorkloads) (or (and (not .Values.web.autoscaling.enabled) (gt (int .Values.web.replicaCount) 1)) (and .Values.web.autoscaling.enabled (gt (int .Values.web.autoscaling.maxReplicas) 1))) }}
+{{- fail "More than one web pod cannot mount a ReadWriteOnce volume. Keep media in object storage or use ReadWriteMany." }}
+{{- end }}
+{{- end }}
+{{- if and .Values.persistence.enabled .Values.celery.enabled (has "worker" .Values.persistence.mountWorkloads) (not (has "ReadWriteMany" .Values.persistence.accessModes)) }}
+{{- range .Values.celery.pools }}
+{{- $replicas := $.Values.celery.replicaCount -}}
+{{- if hasKey . "replicaCount" -}}
+{{- $replicas = .replicaCount -}}
+{{- end -}}
+{{- $poolHpa := $.Values.celery.autoscaling -}}
+{{- if hasKey . "autoscaling" -}}{{- $poolHpa = .autoscaling -}}{{- end -}}
+{{- if and $poolHpa.enabled $poolHpa.maxReplicas -}}
+{{- $replicas = $poolHpa.maxReplicas -}}
+{{- end -}}
+{{- if gt (int $replicas) 1 }}
+{{- fail "A Celery pool with more than one replica cannot mount a ReadWriteOnce volume." }}
+{{- end }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "django.configMapName" . }}
+  labels:
+    {{- include "django.labels" . | nindent 4 }}
+  {{- $hook := include "django.preHookAnnotations" . -}}
+  {{- if or (trim $hook) .Values.commonAnnotations }}
+  annotations:
+    {{- $hook | nindent 4 }}
+    {{- with .Values.commonAnnotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+data:
+  {{- range $key, $value := .Values.config.env }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}

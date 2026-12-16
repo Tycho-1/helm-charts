@@ -1,0 +1,15 @@
+apiVersion: v2
+name: django
+description: Production Django chart. Gunicorn or Uvicorn, migrations, and database-session cleanup, following the Django deployment checklist. Celery is optional.
+type: application
+version: 0.1.0
+appVersion: "6.1"
+kubeVersion: ">=1.25.0-0"
+keywords:
+  - django
+  - python
+home: https://docs.djangoproject.com/en/6.1/howto/deployment/
+annotations:
+  artifacthub.io/changes: |
+    - kind: added
+      description: Initial Django chart for the Gunicorn or Uvicorn layout, with PostgreSQL as the default database

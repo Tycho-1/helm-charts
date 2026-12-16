@@ -1,0 +1,47 @@
+{{- if .Values.clearsessions.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "django.componentName" (list . "clearsessions") }}
+  labels:
+    {{- include "django.labels" (dict "root" . "component" "clearsessions") | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  schedule: {{ .Values.clearsessions.schedule | quote }}
+  {{- with .Values.clearsessions.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  concurrencyPolicy: {{ .Values.clearsessions.concurrencyPolicy }}
+  startingDeadlineSeconds: {{ .Values.clearsessions.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ .Values.clearsessions.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.clearsessions.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: {{ .Values.clearsessions.backoffLimit }}
+      activeDeadlineSeconds: {{ .Values.clearsessions.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "django.podLabels" (dict "root" . "component" "clearsessions") | nindent 12 }}
+          annotations:
+            {{- include "django.podAnnotations" (dict "root" . "defaultContainer" "clearsessions") | nindent 12 }}
+        spec:
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          serviceAccountName: {{ include "django.serviceAccountName" . }}
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            {{- include "django.pythonContainer" (dict "root" . "name" "clearsessions" "workload" "clearsessions" "command" (toJson (list .Values.app.python "manage.py" "clearsessions")) "resources" .Values.clearsessions.resources) | nindent 12 }}
+          volumes:
+            {{- include "django.volumes" (dict "root" . "workload" "clearsessions") | nindent 12 }}
+          {{- include "django.podScheduling" (dict "root" . "local" .Values.clearsessions "component" "clearsessions") | nindent 10 }}
+{{- end }}

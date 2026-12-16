@@ -1,0 +1,52 @@
+Django on Kubernetes, following the [deployment guide](https://docs.djangoproject.com/en/6.1/howto/deployment/) and the [deployment checklist](https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/).
+
+The chart does not run PostgreSQL. `runserver` is not used.
+
+1. Set `image.repository` and `image.tag`. The process user must be {{ .Values.podSecurityContext.runAsUser }}.
+2. Put `SECRET_KEY` and the real `DATABASE_URL` in `secret` or `externalSecret`.
+3. Keep `DEBUG` false. Set `ALLOWED_HOSTS` to the public host. The app must load these from the environment.
+4. In settings, behind TLS, set `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")`.
+
+Web Service: {{ include "django.fullname" . }}:{{ .Values.service.port }}
+HTTP is {{ .Values.web.server }} on 0.0.0.0:{{ .Values.web.port }}, {{ .Values.web.workers }} worker processes in each pod.
+
+{{- if eq .Values.web.server "gunicorn" }}
+
+Gunicorn logs to stdout and stderr. Its temporary files are under `/tmp`.
+{{- end }}
+
+{{- if and .Values.migrate.enabled (eq .Values.migrate.strategy "hook") }}
+
+Migrations: Helm pre-install / pre-upgrade Job{% if .Values.migrate.checkDeploy %}, after `manage.py check --deploy`{% end %}.
+{{- else if .Values.migrate.enabled }}
+
+Migrations: init containers on each new web pod{% if .Values.celery.enabled %} and each Celery worker pod{% end %}{% if and .Values.celery.enabled .Values.celery.beat.enabled %} and the beat pod{% end %}. The clearsessions CronJob does not migrate.
+{{- end }}
+
+{{- if .Values.clearsessions.enabled }}
+
+Session cleanup: CronJob `{{ .Values.clearsessions.schedule }}` running `manage.py clearsessions`. This matches the checklist for database-backed sessions. It is not an application scheduler.
+{{- end }}
+
+{{- if .Values.rabbitmq.enabled }}
+
+RabbitMQ is a RabbitmqCluster named {{ include "django.rabbitmqClusterName" . }}. The Cluster Operator must already be installed, or the web pods will not start. It creates the broker and secret {{ include "django.rabbitmqSecretName" . }} with keys `username`, `password`, `host`, and `port`. The app builds `broker_url` from those. URL-encode the password. The default virtual host is `/`. Migrate and clearsessions do not use this secret.
+{{- else if .Values.celery.enabled }}
+
+Celery is on, and this release does not create a RabbitmqCluster. Point `broker_url` at a RabbitMQ service you already run.
+{{- end }}
+{{- if and .Values.celery.enabled .Values.celery.beat.enabled }}
+
+Beat is one replica. Its schedule file lives on `/tmp` and is empty after a restart.
+{{- end }}
+
+Static files: run `collectstatic` when the image is built. Django's production guide serves `STATIC_ROOT` from a web server, a CDN, or object storage, not from `runserver`.
+
+{{- $hosts := int .Values.web.replicaCount -}}
+{{- if .Values.web.autoscaling.enabled -}}
+{{- $hosts = int .Values.web.autoscaling.maxReplicas -}}
+{{- end -}}
+{{- if gt $hosts 1 }}
+
+More than one web pod: do not use Django's local-memory cache. Put media in object storage. A file on one pod is missing on the others.
+{{- end }}

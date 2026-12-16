@@ -11,6 +11,7 @@ Personal Helm chart repository, served from GitHub Pages.
 | Chart | Description |
 |-------|-------------|
 | [example](charts/example) | Minimal demo chart (a single ConfigMap) |
+| [django](charts/django) | Django web app: Gunicorn or Uvicorn, PostgreSQL, migrations, session cleanup |
 
 ## Usage
 
