@@ -1,0 +1,67 @@
+{{- if and .Values.celery.enabled .Values.celery.beat.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "django.componentName" (list . "beat") }}
+  labels:
+    {{- include "django.labels" (dict "root" . "component" "beat") | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: {{ .Values.celery.revisionHistoryLimit }}
+  selector:
+    matchLabels:
+      {{- include "django.selectorLabels" (dict "root" . "component" "beat") | nindent 6 }}
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        {{- include "django.podLabels" (dict "root" . "component" "beat") | nindent 8 }}
+      annotations:
+        {{- include "django.podAnnotations" (dict "root" . "defaultContainer" "beat") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      serviceAccountName: {{ include "django.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ .Values.celery.beat.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $inits := include "django.migrateInits" (dict "root" . "workload" "beat") -}}
+      {{- if trim $inits }}
+      initContainers:
+        {{- $inits | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: beat
+          image: {{ include "django.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          workingDir: {{ .Values.app.workdir | quote }}
+          command: ["celery", "-A", {{ .Values.app.celery | quote }}, "beat", "--loglevel", {{ .Values.celery.logLevel | quote }}, "--schedule", "/tmp/celerybeat-schedule"]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          envFrom:
+            {{- include "django.envFrom" . | nindent 12 }}
+          env:
+            {{- include "django.runtimeEnv" (dict "extraEnv" .Values.extraEnv "workdir" .Values.app.workdir "rabbitmqCluster" (ternary (include "django.rabbitmqClusterName" .) "" .Values.rabbitmq.enabled)) | nindent 12 }}
+          resources:
+            {{- toYaml .Values.celery.beat.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "django.volumeMounts" (dict "root" . "workload" "beat") | nindent 12 }}
+        {{- with .Values.extraContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- with .Values.celery.extraContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      volumes:
+        {{- include "django.volumes" (dict "root" . "workload" "beat") | nindent 8 }}
+      {{- include "django.podScheduling" (dict "root" . "local" .Values.celery "component" "beat") | nindent 6 }}
+{{- end }}

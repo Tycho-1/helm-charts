@@ -1,0 +1,72 @@
+{{- if .Values.web.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "django.componentName" (list . "web") }}
+  labels:
+    {{- include "django.labels" (dict "root" . "component" "web") | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "django.componentName" (list . "web") }}
+  minReplicas: {{ .Values.web.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.web.autoscaling.maxReplicas }}
+  metrics:
+    {{- if dig "targetCPUUtilizationPercentage" 0 .Values.web.autoscaling }}
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.web.autoscaling.targetCPUUtilizationPercentage }}
+    {{- end }}
+    {{- if dig "targetMemoryUtilizationPercentage" 0 .Values.web.autoscaling }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.web.autoscaling.targetMemoryUtilizationPercentage }}
+    {{- end }}
+{{- end }}
+{{- if .Values.celery.enabled }}
+{{- range $pool := .Values.celery.pools }}
+{{- $poolName := required "each celery.pools entry needs a name" $pool.name }}
+{{- $hpa := $.Values.celery.autoscaling -}}
+{{- if hasKey $pool "autoscaling" -}}{{- $hpa = $pool.autoscaling -}}{{- end -}}
+{{- if $hpa.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "django.componentName" (list $ (printf "worker-%s" $poolName)) }}
+  labels:
+    {{- include "django.labels" (dict "root" $ "component" (printf "worker-%s" $poolName)) | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "django.componentName" (list $ (printf "worker-%s" $poolName)) }}
+  minReplicas: {{ $hpa.minReplicas }}
+  maxReplicas: {{ $hpa.maxReplicas }}
+  metrics:
+    {{- if dig "targetCPUUtilizationPercentage" 0 $hpa }}
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $hpa.targetCPUUtilizationPercentage }}
+    {{- end }}
+    {{- if dig "targetMemoryUtilizationPercentage" 0 $hpa }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ dig "targetMemoryUtilizationPercentage" 0 $hpa }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

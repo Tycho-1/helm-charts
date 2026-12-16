@@ -1,0 +1,340 @@
+# Production Django chart.
+# https://docs.djangoproject.com/en/6.1/howto/deployment/
+# https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
+# The image is yours. This chart does not install PostgreSQL.
+# Replace the image, ALLOWED_HOSTS, DATABASE_URL, and SECRET_KEY before installing.
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: example.invalid/django-app
+  tag: replace-me
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Run commands from the directory that contains manage.py.
+# The image user must match podSecurityContext.
+app:
+  workdir: /app
+  python: python
+  # Module path Gunicorn loads. Django's example is myproject.wsgi.
+  wsgi: config.wsgi:application
+  # Used when web.server is uvicorn.
+  asgi: config.asgi:application
+  # Celery application, used only when celery.enabled is true.
+  celery: config
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+serviceAccount:
+  create: true
+  automount: false
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+commonLabels: {}
+commonAnnotations: {}
+
+# Non-secret environment. The app must read these in settings.
+# SECRET_KEY and a DATABASE_URL that contains a password belong in the secret.
+# A secret value replaces the same key from this ConfigMap.
+config:
+  env:
+    DJANGO_SETTINGS_MODULE: config.settings.production
+    DEBUG: "False"
+    # Required when DEBUG is false.
+    ALLOWED_HOSTS: app.example.com
+    # PostgreSQL. Django's engine name is django.db.backends.postgresql.
+    # The chart does not run the database. No password in this placeholder.
+    DATABASE_URL: postgres://app@postgres.example.invalid:5432/app
+    CSRF_COOKIE_SECURE: "True"
+    SESSION_COOKIE_SECURE: "True"
+    # Scheme and host of the public site. Required for CSRF checks behind TLS.
+    CSRF_TRUSTED_ORIGINS: https://app.example.com
+
+extraEnv: []
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+# Sidecars on Deployments only. A sidecar that never exits would hold Jobs open.
+extraContainers: []
+
+existingSecret: ""
+secret:
+  enabled: false
+  name: ""
+  annotations: {}
+  stringData: {}
+  # stringData:
+  #   SECRET_KEY: "replace-me"
+  #   DATABASE_URL: "postgres://app:secret@postgres.example.invalid:5432/app"
+
+externalSecret:
+  enabled: false
+  apiVersion: external-secrets.io/v1
+  refreshInterval: 1h
+  annotations: {}
+  secretStoreRef:
+    name: ""
+    kind: SecretStore
+  target:
+    name: ""
+    creationPolicy: Owner
+  data: []
+  dataFrom: []
+
+# manage.py check --deploy, then migrate --noinput, before new pods serve.
+# https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
+migrate:
+  enabled: true
+  strategy: hook
+  checkDeploy: true
+  noInput: true
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  extraArgs: []
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+# User uploads. Off by default: local media is per pod.
+# Turn this on only with ReadWriteMany, or keep files in object storage.
+persistence:
+  enabled: false
+  annotations: {}
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 8Gi
+  mountPath: /app/media
+  mountWorkloads:
+    - web
+
+topologySpread:
+  enabled: true
+  constraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+runtimeClassName: ""
+
+# --- Web. runserver is not used. ---
+# https://docs.djangoproject.com/en/6.1/howto/deployment/wsgi/gunicorn/
+# Gunicorn's own default bind is 127.0.0.1. In a pod the process must listen
+# on every interface, so the chart binds 0.0.0.0.
+web:
+  server: gunicorn
+  replicaCount: 2
+  revisionHistoryLimit: 5
+  minReadySeconds: 10
+  port: 8000
+  # Gunicorn worker processes inside one pod. Scale pods for more traffic.
+  workers: 2
+  gracefulTimeoutSeconds: 30
+  # Must be greater than gracefulTimeoutSeconds.
+  terminationGracePeriodSeconds: 45
+  # So Gunicorn honors X-Forwarded-Proto from the ingress.
+  forwardedAllowIps: "*"
+  # Empty uses a TCP probe. Django has no built-in health route.
+  # A path must return 200 with no redirect. Set probeHost to a name in ALLOWED_HOSTS.
+  # The kubelet would otherwise call the pod IP, and Django rejects that host.
+  readinessPath: ""
+  probeHost: ""
+  command: []
+  args: []
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 75
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  extraContainers: []
+
+service:
+  type: ClusterIP
+  port: 80
+  portName: http
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: app.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+httpRoute:
+  enabled: false
+  annotations: {}
+  parentRefs:
+    - name: example-gateway
+      namespace: default
+      sectionName: http
+  hostnames:
+    - app.example.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+
+# Database-backed sessions are Django's default. The checklist says to clear them.
+# https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/#sessions
+clearsessions:
+  enabled: true
+  schedule: "17 3 * * *"
+  # Empty omits the field. Kubernetes 1.27 or newer is required when this is set.
+  timeZone: ""
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  backoffLimit: 1
+  # Forbid skips the next run while this job is still going. Kill a stuck run so tomorrow's can start.
+  activeDeadlineSeconds: 600
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+# Celery is not part of Django. Leave it off unless the app queues tasks.
+# One Deployment per pool. concurrency is processes in that pod.
+celery:
+  enabled: false
+  logLevel: INFO
+  # 0 omits --time-limit. When set, the pod grace period must be longer.
+  timeLimitSeconds: 0
+  replicaCount: 1
+  concurrency: 4
+  terminationGracePeriodSeconds: 150
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 80
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  pools:
+    - name: default
+      queue: celery
+  extraContainers: []
+  # One process for the whole cluster. More than one beat double-fires tasks.
+  # The schedule file is /tmp/celerybeat-schedule. A restart starts from an empty file.
+  beat:
+    enabled: false
+    replicaCount: 1
+    terminationGracePeriodSeconds: 60
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 256Mi
+
+networkPolicy:
+  enabled: false
+  ingress: []
+  egress: []
+  egressPorts:
+    - 5432
+    - 5672
+    - 6379
+    - 443
+    - 587
+
+# RabbitMQ is created by the Cluster Operator, which then runs the broker.
+# Install that operator once per cluster. Current operator releases need
+# Kubernetes 1.31 or newer and cert-manager. This chart does not install them.
+# https://www.rabbitmq.com/kubernetes/operator/install-operator
+# This chart only submits a RabbitmqCluster.
+# replicas: 1 is the operator default. Use 3 when the queue must survive a node loss.
+# Replicas must be 0 (paused) or odd. The operator will not scale 3 down to 1.
+# Empty image and resources use the operator defaults (about 2Gi memory, with the
+# request equal to the limit, and 1000m/2000m CPU). If you set memory, keep the
+# request and the limit equal. storage 0 turns the disk off. Leave storageClassName
+# empty to use the cluster default StorageClass.
+# Leave this off and point the app at a broker you already run.
+rabbitmq:
+  enabled: false
+  replicas: 1
+  image: ""
+  persistence:
+    storageClassName: ""
+    storage: 10Gi
+  resources: {}
+  affinity: {}

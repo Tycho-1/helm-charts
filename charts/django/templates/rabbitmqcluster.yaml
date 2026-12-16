@@ -1,0 +1,34 @@
+{{- if .Values.rabbitmq.enabled }}
+apiVersion: rabbitmq.com/v1beta1
+kind: RabbitmqCluster
+metadata:
+  name: {{ include "django.rabbitmqClusterName" . }}
+  labels:
+    {{- include "django.labels" (dict "root" . "component" "rabbitmq") | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ .Values.rabbitmq.replicas }}
+  {{- with .Values.rabbitmq.image }}
+  image: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  persistence:
+    storage: {{ .Values.rabbitmq.persistence.storage | quote }}
+    {{- with .Values.rabbitmq.persistence.storageClassName }}
+    storageClassName: {{ . | quote }}
+    {{- end }}
+  {{- with .Values.rabbitmq.resources }}
+  resources:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.rabbitmq.affinity }}
+  affinity:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

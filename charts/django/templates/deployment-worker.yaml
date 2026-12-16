@@ -1,0 +1,80 @@
+{{- if .Values.celery.enabled }}
+{{- range $pool := .Values.celery.pools }}
+{{- $poolName := required "each celery.pools entry needs a name" $pool.name }}
+{{- $component := printf "worker-%s" $poolName }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "django.componentName" (list $ (printf "worker-%s" $poolName)) }}
+  labels:
+    {{- include "django.labels" (dict "root" $ "component" $component) | nindent 4 }}
+  {{- with $.Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- $hpa := $.Values.celery.autoscaling -}}
+  {{- if hasKey $pool "autoscaling" -}}{{- $hpa = $pool.autoscaling -}}{{- end -}}
+  {{- if not $hpa.enabled }}
+  replicas: {{ include "django.poolReplicas" (dict "root" $ "pool" $pool) }}
+  {{- end }}
+  revisionHistoryLimit: {{ $.Values.celery.revisionHistoryLimit }}
+  selector:
+    matchLabels:
+      {{- include "django.selectorLabels" (dict "root" $ "component" $component) | nindent 6 }}
+  strategy:
+    type: {{ $.Values.celery.strategy.type }}
+    {{- if eq $.Values.celery.strategy.type "RollingUpdate" }}
+    rollingUpdate:
+      {{- toYaml $.Values.celery.strategy.rollingUpdate | nindent 6 }}
+    {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "django.podLabels" (dict "root" $ "component" $component) | nindent 8 }}
+      annotations:
+        {{- include "django.podAnnotations" (dict "root" $ "defaultContainer" "worker") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      serviceAccountName: {{ include "django.serviceAccountName" $ }}
+      terminationGracePeriodSeconds: {{ $pool.terminationGracePeriodSeconds | default $.Values.celery.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml $.Values.podSecurityContext | nindent 8 }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $inits := include "django.migrateInits" (dict "root" $ "workload" "worker") -}}
+      {{- if trim $inits }}
+      initContainers:
+        {{- $inits | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: worker
+          image: {{ include "django.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          workingDir: {{ $.Values.app.workdir | quote }}
+          command: {{ include "django.celeryCommand" (dict "root" $ "pool" $pool) }}
+          securityContext:
+            {{- toYaml $.Values.securityContext | nindent 12 }}
+          envFrom:
+            {{- include "django.envFrom" $ | nindent 12 }}
+          env:
+            {{- include "django.runtimeEnv" (dict "extraEnv" $.Values.extraEnv "workdir" $.Values.app.workdir "rabbitmqCluster" (ternary (include "django.rabbitmqClusterName" $) "" $.Values.rabbitmq.enabled)) | nindent 12 }}
+          resources:
+            {{- toYaml ($pool.resources | default $.Values.celery.resources) | nindent 12 }}
+          volumeMounts:
+            {{- include "django.volumeMounts" (dict "root" $ "workload" "worker") | nindent 12 }}
+        {{- with $.Values.extraContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- with $.Values.celery.extraContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      volumes:
+        {{- include "django.volumes" (dict "root" $ "workload" "worker") | nindent 8 }}
+      {{- include "django.podScheduling" (dict "root" $ "local" $.Values.celery "component" $component) | nindent 6 }}
+{{- end }}
+{{- end }}

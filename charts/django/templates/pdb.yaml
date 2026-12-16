@@ -1,0 +1,40 @@
+{{- $webReplicas := int .Values.web.replicaCount -}}
+{{- if .Values.web.autoscaling.enabled -}}
+{{- $webReplicas = int .Values.web.autoscaling.minReplicas -}}
+{{- end -}}
+{{- if and .Values.web.podDisruptionBudget.enabled (gt $webReplicas 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "django.componentName" (list . "web") }}
+  labels:
+    {{- include "django.labels" (dict "root" . "component" "web") | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.web.podDisruptionBudget.minAvailable | default 1 }}
+  selector:
+    matchLabels:
+      {{- include "django.selectorLabels" (dict "root" . "component" "web") | nindent 6 }}
+{{- end }}
+{{- if and .Values.celery.enabled .Values.celery.podDisruptionBudget.enabled }}
+{{- range $pool := .Values.celery.pools }}
+{{- $poolName := required "each celery.pools entry needs a name" $pool.name -}}
+{{- $replicas := int (include "django.poolReplicas" (dict "root" $ "pool" $pool)) -}}
+{{- $hpa := $.Values.celery.autoscaling -}}
+{{- if hasKey $pool "autoscaling" -}}{{- $hpa = $pool.autoscaling -}}{{- end -}}
+{{- if $hpa.enabled -}}{{- $replicas = int $hpa.minReplicas -}}{{- end -}}
+{{- if gt $replicas 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "django.componentName" (list $ (printf "worker-%s" $poolName)) }}
+  labels:
+    {{- include "django.labels" (dict "root" $ "component" (printf "worker-%s" $poolName)) | nindent 4 }}
+spec:
+  minAvailable: {{ $.Values.celery.podDisruptionBudget.minAvailable | default 1 }}
+  selector:
+    matchLabels:
+      {{- include "django.selectorLabels" (dict "root" $ "component" (printf "worker-%s" $poolName)) | nindent 6 }}
+{{- end }}
+{{- end }}
+{{- end }}

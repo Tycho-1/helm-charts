@@ -11,6 +11,7 @@ Personal Helm chart repository. The same chart versions are served from GitHub P
 | Chart | Description |
 |-------|-------------|
 | [example](charts/example) | Minimal demo chart (a single ConfigMap) |
+| [django](charts/django) | Django web app: Gunicorn or Uvicorn, PostgreSQL, migrations, session cleanup |
 | [laravel](charts/laravel) | Laravel: Nginx and PHP-FPM, queue workers, scheduler, migrations |
 | [laravel-go](charts/laravel-go) | Laravel Go: one HTTP binary, queue workers, scheduler, migrations |
 
