@@ -1,0 +1,126 @@
+{{- $servers := list "nginx" "octane" "frankenphp" -}}
+{{- if not (has .Values.web.server $servers) }}
+{{- fail "web.server must be nginx, octane, or frankenphp" }}
+{{- end }}
+{{- if and .Values.workers.enabled .Values.horizon.enabled }}
+{{- fail "Enable workers or horizon, not both. Horizon starts the queue workers itself (Laravel Horizon docs)." }}
+{{- end }}
+{{- if and .Values.workers.enabled (not .Values.workers.pools) }}
+{{- fail "workers.enabled requires at least one workers.pools entry" }}
+{{- end }}
+{{- $schedulers := list "cron" "work" -}}
+{{- if not (has .Values.scheduler.mode $schedulers) }}
+{{- fail "scheduler.mode must be cron or work" }}
+{{- end }}
+{{- if and .Values.scheduler.enabled (eq .Values.scheduler.mode "work") (ne (int .Values.scheduler.replicaCount) 1) }}
+{{- fail "scheduler.mode work runs one process. Set scheduler.replicaCount to 1." }}
+{{- end }}
+{{- $migrateStrategies := list "hook" "init" -}}
+{{- if not (has .Values.migrate.strategy $migrateStrategies) }}
+{{- fail "migrate.strategy must be hook or init" }}
+{{- end }}
+{{- if and .Values.secret.enabled .Values.externalSecret.enabled }}
+{{- if eq (include "laravel.secretName" .) (include "laravel.externalSecretTargetName" .) }}
+{{- fail "secret.enabled and externalSecret.enabled write the same Secret. Set externalSecret.target.name or disable one of them." }}
+{{- end }}
+{{- end }}
+{{- if and .Values.secret.enabled .Values.existingSecret (eq .Values.existingSecret (include "laravel.secretName" .)) }}
+{{- fail "existingSecret and secret.enabled use the same Secret name." }}
+{{- end }}
+{{- if and .Values.externalSecret.enabled (not .Values.externalSecret.secretStoreRef.name) }}
+{{- fail "externalSecret.enabled requires externalSecret.secretStoreRef.name" }}
+{{- end }}
+{{- if and .Values.web.autoscaling.enabled .Values.web.autoscaling.targetCPUUtilizationPercentage (not (dig "requests" "cpu" "" .Values.web.resources)) }}
+{{- fail "web.autoscaling requires web.resources.requests.cpu" }}
+{{- end }}
+{{- if and .Values.web.autoscaling.enabled .Values.web.autoscaling.targetMemoryUtilizationPercentage (not (dig "requests" "memory" "" .Values.web.resources)) }}
+{{- fail "web.autoscaling.targetMemoryUtilizationPercentage requires web.resources.requests.memory" }}
+{{- end }}
+{{- if and .Values.existingSecret .Values.externalSecret.enabled (eq .Values.existingSecret (include "laravel.externalSecretTargetName" .)) }}
+{{- fail "existingSecret and externalSecret write the same Secret." }}
+{{- end }}
+{{- if le (int .Values.web.terminationGracePeriodSeconds) (int .Values.web.preStopSleepSeconds) }}
+{{- fail "web.terminationGracePeriodSeconds must be greater than web.preStopSleepSeconds" }}
+{{- end }}
+{{- if .Values.workers.enabled }}
+{{- range .Values.workers.pools }}
+{{- $name := required "each workers.pools entry needs a name" .name }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $name) }}
+{{- fail (printf "workers.pools name %q must be a lowercase DNS label" $name) }}
+{{- end }}
+{{- $timeout := $.Values.workers.timeout -}}
+{{- if hasKey . "timeout" -}}{{- $timeout = .timeout -}}{{- end -}}
+{{- $grace := $.Values.workers.terminationGracePeriodSeconds -}}
+{{- if hasKey . "terminationGracePeriodSeconds" -}}{{- $grace = .terminationGracePeriodSeconds -}}{{- end -}}
+{{- if ge (int $timeout) (int $grace) }}
+{{- fail (printf "worker pool %s: terminationGracePeriodSeconds (%v) must be greater than timeout (%v), or Kubernetes will SIGKILL the current job" $name $grace $timeout) }}
+{{- end }}
+{{- $hpa := $.Values.workers.autoscaling -}}
+{{- if hasKey . "autoscaling" -}}{{- $hpa = .autoscaling -}}{{- end -}}
+{{- if $hpa.enabled }}
+{{- if or (not (hasKey $hpa "minReplicas")) (not (hasKey $hpa "maxReplicas")) }}
+{{- fail (printf "worker pool %s autoscaling needs minReplicas and maxReplicas" $name) }}
+{{- end }}
+{{- end }}
+{{- if and $hpa.enabled $hpa.targetCPUUtilizationPercentage }}
+{{- $resources := .resources | default $.Values.workers.resources -}}
+{{- if not (dig "requests" "cpu" "" $resources) }}
+{{- fail (printf "worker pool %s autoscaling requires resources.requests.cpu" $name) }}
+{{- end }}
+{{- end }}
+{{- if and $hpa.enabled $hpa.targetMemoryUtilizationPercentage }}
+{{- $resources := .resources | default $.Values.workers.resources -}}
+{{- if not (dig "requests" "memory" "" $resources) }}
+{{- fail (printf "worker pool %s autoscaling requires resources.requests.memory" $name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and .Values.persistence.enabled (not (has "ReadWriteMany" .Values.persistence.accessModes)) }}
+{{- if gt (len .Values.persistence.mountWorkloads) 1 }}
+{{- fail "persistence is single-pod (no ReadWriteMany) but mountWorkloads lists more than one workload. Use object storage or ReadWriteMany." }}
+{{- end }}
+{{- if and (has "web" .Values.persistence.mountWorkloads) (or (and (not .Values.web.autoscaling.enabled) (gt (int .Values.web.replicaCount) 1)) (and .Values.web.autoscaling.enabled (gt (int .Values.web.autoscaling.maxReplicas) 1))) }}
+{{- fail "More than one web pod cannot mount a ReadWriteOnce volume. Use FILESYSTEM_DISK=s3 or ReadWriteMany." }}
+{{- end }}
+{{- if and .Values.migrate.enabled (eq .Values.migrate.strategy "hook") (has "migrate" .Values.persistence.mountWorkloads) }}
+{{- fail "A migrate hook runs before the PVC exists. Drop migrate from persistence.mountWorkloads or set migrate.strategy to init." }}
+{{- end }}
+{{- end }}
+{{- if and .Values.persistence.enabled .Values.horizon.enabled (has "horizon" .Values.persistence.mountWorkloads) (not (has "ReadWriteMany" .Values.persistence.accessModes)) (gt (int .Values.horizon.replicaCount) 1) }}
+{{- fail "More than one Horizon pod cannot mount a ReadWriteOnce volume." }}
+{{- end }}
+{{- if and .Values.persistence.enabled .Values.reverb.enabled (has "reverb" .Values.persistence.mountWorkloads) (not (has "ReadWriteMany" .Values.persistence.accessModes)) (gt (int .Values.reverb.replicaCount) 1) }}
+{{- fail "More than one Reverb pod cannot mount a ReadWriteOnce volume." }}
+{{- end }}
+{{- if and .Values.persistence.enabled .Values.workers.enabled (has "worker" .Values.persistence.mountWorkloads) (not (has "ReadWriteMany" .Values.persistence.accessModes)) }}
+{{- range .Values.workers.pools }}
+{{- $replicas := .replicaCount | default $.Values.workers.replicaCount -}}
+{{- $poolHpa := $.Values.workers.autoscaling -}}
+{{- if hasKey . "autoscaling" -}}{{- $poolHpa = .autoscaling -}}{{- end -}}
+{{- if and $poolHpa.enabled $poolHpa.maxReplicas -}}
+{{- $replicas = $poolHpa.maxReplicas -}}
+{{- end -}}
+{{- if gt (int $replicas) 1 }}
+{{- fail "A worker pool with more than one replica cannot mount a ReadWriteOnce volume." }}
+{{- end }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "laravel.configMapName" . }}
+  labels:
+    {{- include "laravel.labels" . | nindent 4 }}
+  {{- $hook := include "laravel.preHookAnnotations" . -}}
+  {{- if or (trim $hook) .Values.commonAnnotations }}
+  annotations:
+    {{- $hook | nindent 4 }}
+    {{- with .Values.commonAnnotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+data:
+  {{- range $key, $value := .Values.config.env }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}

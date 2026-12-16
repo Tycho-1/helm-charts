@@ -1,0 +1,15 @@
+apiVersion: v2
+name: laravel
+description: Production Laravel chart. Nginx and PHP-FPM (or Octane / FrankenPHP), queue workers, scheduler, and migrations, following the Laravel deployment, queue, and scheduling docs.
+type: application
+version: 0.1.0
+appVersion: "13.x"
+kubeVersion: ">=1.25.0-0"
+keywords:
+  - laravel
+  - php
+home: https://laravel.com/docs/deployment
+annotations:
+  artifacthub.io/changes: |
+    - kind: added
+      description: Initial Laravel chart for the official Nginx, queue worker, and scheduler layout

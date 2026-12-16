@@ -1,0 +1,59 @@
+Laravel on Kubernetes, following the [deployment](https://laravel.com/docs/deployment), [queues](https://laravel.com/docs/queues), and [scheduling](https://laravel.com/docs/scheduling) docs.
+
+The chart does not run PostgreSQL, Redis, or object storage. Point `config.env` at services you already operate. `DB_CONNECTION` defaults to `pgsql`.
+
+1. Set `image.repository` and `image.tag` to your application image (see the image contract below).
+2. Replace `DB_HOST` and `REDIS_HOST`. Put `APP_KEY`, `DB_PASSWORD`, and `REDIS_PASSWORD` in `secret` or `externalSecret`.
+3. Keep `APP_DEBUG` false.
+
+Web Service: {{ include "laravel.fullname" . }}:{{ .Values.service.port }}
+Health route (readiness): /up
+
+{{- if eq .Values.web.server "nginx" }}
+
+HTTP is Nginx (port {{ .Values.web.nginx.port }}) in front of PHP-FPM (127.0.0.1:{{ .Values.phpFpm.port }}). PHP-FPM must listen on that TCP port with `clear_env = no`, or Kubernetes environment variables never reach PHP.
+{{- else if eq .Values.web.server "octane" }}
+
+HTTP is `php artisan octane:start` on port {{ .Values.web.octane.port }}. Reload Octane by rolling this Deployment (`php artisan reload` is the VM equivalent).
+{{- else }}
+
+HTTP is `frankenphp php-server` on port {{ .Values.web.frankenphp.port }}.
+{{- end }}
+
+{{- if .Values.workers.enabled }}
+
+Queue workers: `php artisan queue:work` (one Deployment per pool). A new image rolls them; SIGTERM finishes the current job. `--max-time` exits the process so Kubernetes restarts it.
+{{- end }}
+{{- if .Values.horizon.enabled }}
+
+Horizon is enabled. Do not also run `queue:work`. One replica uses Recreate, which matches `horizon:terminate` then a restart.
+{{- end }}
+{{- if and .Values.scheduler.enabled (eq .Values.scheduler.mode "cron") }}
+
+Scheduler: CronJob `{{ .Values.scheduler.schedule }}` running `php artisan schedule:run` once. Do not add a second cron.
+{{- else if and .Values.scheduler.enabled (eq .Values.scheduler.mode "work") }}
+
+Scheduler: one pod running `php artisan schedule:work`.
+{{- end }}
+{{- if and .Values.migrate.enabled (eq .Values.migrate.strategy "hook") }}
+
+Migrations: Helm pre-install / pre-upgrade Job, `php artisan migrate --force`.
+{{- else if .Values.migrate.enabled }}
+
+Migrations: init container on each new web, worker, Horizon, Reverb, and scheduler pod (`--isolated`).
+{{- end }}
+
+{{- if and (gt (int .Values.web.replicaCount) 1) (eq (toString (index .Values.config.env "FILESYSTEM_DISK")) "local") }}
+
+`FILESYSTEM_DISK` is `local` with more than one web replica. Uploads stay on the pod that wrote them. Use `s3` (or another shared disk) for `storage/app/public`.
+{{- end }}
+{{- if .Values.reverb.enabled }}
+
+Reverb is enabled. Set `BROADCAST_CONNECTION=reverb` and the `REVERB_*` variables in `config.env` / the app secret. Scaling past one pod needs Reverb's Redis scaling backend.
+{{- end }}
+
+Image contract:
+- UID/GID {{ .Values.podSecurityContext.runAsUser }} (www-data on Debian PHP images), matching podSecurityContext
+- Code at {{ .Values.app.workdir }}, `php` and `sh` on PATH
+- Writable paths are mounted for you: storage/framework, storage/logs, storage/app, bootstrap/cache, /tmp
+- `php artisan optimize` runs before long-lived processes start, unless `optimize.enabled` is false. The every-minute CronJob skips it.

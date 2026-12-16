@@ -1,0 +1,93 @@
+{{- if .Values.reverb.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "laravel.componentName" (list . "reverb") }}
+  labels:
+    {{- include "laravel.labels" (dict "root" . "component" "reverb") | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ .Values.reverb.replicaCount }}
+  revisionHistoryLimit: {{ .Values.reverb.revisionHistoryLimit }}
+  selector:
+    matchLabels:
+      {{- include "laravel.selectorLabels" (dict "root" . "component" "reverb") | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        {{- include "laravel.podLabels" (dict "root" . "component" "reverb") | nindent 8 }}
+      annotations:
+        {{- include "laravel.podAnnotations" (dict "root" . "defaultContainer" "reverb") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      serviceAccountName: {{ include "laravel.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ .Values.reverb.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        {{- include "laravel.prepareInit" (dict "root" . "share" "") | nindent 8 }}
+        {{- include "laravel.migrateInit" . | nindent 8 }}
+      containers:
+        - name: reverb
+          image: {{ include "laravel.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          workingDir: {{ .Values.app.workdir | quote }}
+          {{- if .Values.reverb.command }}
+          command: {{ toJson .Values.reverb.command }}
+          {{- else }}
+          command: {{ toJson (concat (list "php" "artisan" "reverb:start" "--host=0.0.0.0" (printf "--port=%v" .Values.reverb.port)) .Values.reverb.extraArgs) }}
+          {{- end }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: reverb
+              containerPort: {{ .Values.reverb.port }}
+              protocol: TCP
+          startupProbe:
+            tcpSocket:
+              port: reverb
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket:
+              port: reverb
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: reverb
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          envFrom:
+            {{- include "laravel.envFrom" . | nindent 12 }}
+          {{- with .Values.extraEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.reverb.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "laravel.writableVolumeMounts" (dict "root" .) | nindent 12 }}
+        {{- with .Values.extraContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      volumes:
+        {{- include "laravel.volumes" (dict "root" . "workload" "reverb") | nindent 8 }}
+      {{- include "laravel.podScheduling" (dict "root" . "local" .Values.reverb "component" "reverb") | nindent 6 }}
+{{- end }}

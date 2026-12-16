@@ -1,0 +1,504 @@
+# Production Laravel chart.
+# Replace image, config.env hosts, and the app secret before installing.
+# Layout follows https://laravel.com/docs/deployment , /queues , and /scheduling.
+# Kubernetes process supervision replaces Supervisor (queue workers, Horizon, scheduler).
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Application image. It is not published by this chart.
+# Contract (README): non-root UID matches podSecurityContext, code at app.workdir,
+# `php` and `sh` on PATH, PHP-FPM listening on phpFpm.port with clear_env=no when web.server=nginx.
+image:
+  repository: example.invalid/laravel-app
+  tag: replace-me
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Laravel project root inside the image. public/index.php must live at <workdir>/public.
+# Nginx and PHP-FPM both use this path: PHP resolves SCRIPT_FILENAME inside its own filesystem.
+app:
+  workdir: /var/www/html
+
+# www-data on Debian PHP images. The same UID runs Nginx so restricted Pod Security works
+# without a root init container. Set runAsNonRoot false only for images that start as root.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 33
+  runAsGroup: 33
+  fsGroup: 33
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+serviceAccount:
+  create: true
+  automount: false
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+commonLabels: {}
+commonAnnotations: {}
+
+# Non-secret environment. Every key overrides the image's .env.
+# APP_DEBUG=false is required in production:
+# https://laravel.com/docs/deployment#debug-mode
+# Do not use file/sync/database drivers for cache, session, or queue when web runs
+# more than one replica. Redis is the usual shared store. Hosts below are placeholders.
+config:
+  env:
+    APP_NAME: Laravel
+    APP_ENV: production
+    APP_DEBUG: "false"
+    APP_TIMEZONE: UTC
+    APP_URL: https://app.example.com
+    LOG_CHANNEL: stderr
+    LOG_LEVEL: warning
+    APP_MAINTENANCE_DRIVER: cache
+    # Laravel driver name is pgsql (PostgreSQL 10+). The chart does not run the database.
+    DB_CONNECTION: pgsql
+    DB_HOST: postgres.example.invalid
+    DB_PORT: "5432"
+    DB_DATABASE: laravel
+    DB_USERNAME: laravel
+    SESSION_DRIVER: redis
+    SESSION_LIFETIME: "120"
+    SESSION_SECURE_COOKIE: "true"
+    BROADCAST_CONNECTION: log
+    # local is per-pod. Use s3 (or another shared disk) when more than one web replica
+    # serves uploads. A ReadWriteMany volume is the other option (persistence).
+    FILESYSTEM_DISK: local
+    QUEUE_CONNECTION: redis
+    CACHE_STORE: redis
+    REDIS_CLIENT: phpredis
+    REDIS_HOST: redis.example.invalid
+    REDIS_PORT: "6379"
+
+# Extra env entries (valueFrom, etc.). Appended on every PHP container.
+extraEnv: []
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+# Sidecars (Cloud SQL proxy, and so on) on Deployments. Not added to the migrate Job or the
+# scheduler CronJob: a sidecar that never exits would keep that Job running until its deadline.
+extraContainers: []
+
+# APP_KEY, DB_PASSWORD, REDIS_PASSWORD. Prefer externalSecret in production.
+existingSecret: ""
+secret:
+  enabled: false
+  name: ""
+  annotations: {}
+  stringData: {}
+  # stringData:
+  #   APP_KEY: "base64:replace-me"
+  #   DB_PASSWORD: "replace-me"
+  #   REDIS_PASSWORD: "replace-me"
+
+# https://external-secrets.io/
+externalSecret:
+  enabled: false
+  apiVersion: external-secrets.io/v1
+  refreshInterval: 1h
+  annotations: {}
+  secretStoreRef:
+    name: ""
+    kind: SecretStore
+  target:
+    name: ""
+    creationPolicy: Owner
+  data: []
+  # data:
+  #   - secretKey: APP_KEY
+  #     remoteRef:
+  #       key: prod/laravel
+  #       property: app_key
+  dataFrom: []
+
+# php artisan optimize during pod start (config, events, routes, views).
+# https://laravel.com/docs/deployment#optimization
+# Disable, or narrow the command, if route:cache rejects closure routes.
+optimize:
+  enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
+# php artisan migrate --force before new pods (hook) or as a web init container.
+# --isolated uses the cache lock so two pods cannot migrate at once.
+# https://laravel.com/docs/migrations
+migrate:
+  enabled: true
+  # hook runs before install/upgrade. init runs in each new web pod (GitOps-friendly).
+  strategy: hook
+  force: true
+  isolated: true
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  extraArgs: []
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
+phpFpm:
+  port: 9000
+  # Off by default: the pool path differs per image. Enable only when mountPath exists.
+  # Generated file sets listen, clear_env=no, and a small dynamic pool. It does not
+  # set user/group (the process is already non-root).
+  pool:
+    enabled: false
+    mountPath: /usr/local/etc/php-fpm.d/zz-laravel.conf
+    maxChildren: 20
+    startServers: 2
+    minSpareServers: 1
+    maxSpareServers: 3
+
+# Shared upload disk. Leave disabled and use object storage when you scale the web Deployment.
+# ReadWriteOnce is rejected when more than one pod would mount it.
+persistence:
+  enabled: false
+  annotations: {}
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 8Gi
+  # Which workloads mount the claim at storage/app. "web" is the HTTP pods.
+  mountWorkloads:
+    - web
+
+# Spread pods across nodes when the cluster has more than one. ScheduleAnyway
+# still admits pods on a single-node cluster.
+topologySpread:
+  enabled: true
+  constraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+runtimeClassName: ""
+
+# Istio sidecar injection. Ambient meshes use different labels.
+istio:
+  enabled: false
+  sidecarInjectAnnotation: "true"
+  revision: ""
+  podAnnotations: {}
+
+# --- Web: Nginx + PHP-FPM, matching the deployment doc's Nginx sample. ---
+# web.server: nginx | octane | frankenphp
+# octane and frankenphp skip Nginx and run one container.
+web:
+  server: nginx
+  replicaCount: 2
+  revisionHistoryLimit: 5
+  minReadySeconds: 10
+  # Includes preStop sleep. Keep this above preStopSleepSeconds.
+  terminationGracePeriodSeconds: 45
+  # Lets endpoints drop this pod before Nginx stops accepting.
+  preStopSleepSeconds: 10
+  command: []
+  args: []
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  nginx:
+    image:
+      repository: nginxinc/nginx-unprivileged
+      tag: 1.27.3-alpine
+      pullPolicy: IfNotPresent
+    # IPv6 listen is in the Laravel sample. Many CNIs have no IPv6 and Nginx then refuses to start.
+    ipv6: false
+    port: 8080
+    clientMaxBodySize: 32m
+    # Keep this in line with PHP max_execution_time and the queue retry_after for HTTP work.
+    fastcgiReadTimeout: 60s
+    fastcgiBufferSize: 32k
+    fastcgiBuffers: "8 32k"
+    fastcgiBusyBuffersSize: 64k
+    realIp:
+      enabled: false
+      header: X-Forwarded-For
+      from: []
+      # from:
+      #   - 10.0.0.0/8
+    resources:
+      requests:
+        cpu: 25m
+        memory: 32Mi
+      limits:
+        memory: 128Mi
+  # Used when web.server is octane. The image must include the chosen server extension.
+  octane:
+    server: swoole
+    host: 0.0.0.0
+    port: 8000
+    extraArgs: []
+  # frankenphp php-server, as in the deployment doc, bound to an unprivileged port.
+  frankenphp:
+    port: 8000
+    root: public/
+    extraArgs: []
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  # Readiness uses the framework health route (/up by default).
+  # Liveness is TCP so a DiagnosingHealth listener that checks the database does not restart the pod.
+  # https://laravel.com/docs/deployment#the-health-route
+  startupProbe:
+    httpGet:
+      path: /up
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 30
+  readinessProbe:
+    httpGet:
+      path: /up
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  livenessProbe:
+    tcpSocket:
+      port: http
+    periodSeconds: 20
+    timeoutSeconds: 3
+    failureThreshold: 3
+  phpFpmProbe:
+    tcpSocket:
+      port: php-fpm
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 75
+    # targetMemoryUtilizationPercentage: 80
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+    # maxUnavailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  extraContainers: []
+
+service:
+  type: ClusterIP
+  port: 80
+  portName: http
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: app.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+httpRoute:
+  enabled: false
+  annotations: {}
+  parentRefs:
+    - name: example-gateway
+      namespace: default
+      sectionName: http
+  hostnames:
+    - app.example.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+
+# --- Queues. Supervisor's numprocs is replicaCount. The example command is the docs' sample. ---
+# https://laravel.com/docs/queues#supervisor-configuration
+# php artisan queue:work <connection> --sleep=3 --tries=3 --max-time=3600
+# --timeout must stay below the connection's retry_after.
+# terminationGracePeriodSeconds is Supervisor's stopwaitsecs: longer than the longest job.
+# A new image rolls the Deployment (SIGTERM finishes the current job). That replaces
+# `queue:restart` on a shared disk. --max-time recycles memory the way autorestart does.
+workers:
+  enabled: true
+  connection: redis
+  sleep: 3
+  tries: 3
+  timeout: 60
+  maxTime: 3600
+  # Megabytes. Below the container memory limit and below PHP memory_limit.
+  memory: 128
+  maxJobs: 0
+  force: false
+  queues: ""
+  replicaCount: 1
+  terminationGracePeriodSeconds: 90
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 80
+    # A pool's own autoscaling block replaces this one. Include enabled, minReplicas, and maxReplicas.
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  # One Deployment per entry. name is a lowercase DNS label.
+  # Empty queues uses the connection default queue.
+  # queues: "high,default" matches `queue:work --queue=high,default`.
+  # Optional keys: replicaCount, connection, queues, sleep, tries, timeout, maxTime,
+  # memory, maxJobs, force, extraArgs, resources, terminationGracePeriodSeconds, autoscaling.
+  pools:
+    - name: default
+  extraContainers: []
+
+# Horizon replaces queue:work. Do not enable both.
+# https://laravel.com/docs/horizon#deploying-horizon
+# One replica uses Recreate, which matches horizon:terminate then a process-monitor restart.
+horizon:
+  enabled: false
+  replicaCount: 1
+  terminationGracePeriodSeconds: 90
+  revisionHistoryLimit: 5
+  extraArgs: []
+  command: []
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+# One scheduler. The docs require a single cron entry: `php artisan schedule:run` every minute.
+# https://laravel.com/docs/scheduling#running-the-scheduler
+# mode work runs `schedule:work` as one replica (sub-minute tasks, no overlapping CronJobs).
+scheduler:
+  enabled: true
+  mode: cron
+  schedule: "* * * * *"
+  # Set only on Kubernetes >= 1.27. Laravel still decides what is due via APP_TIMEZONE.
+  timeZone: ""
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 60
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  backoffLimit: 1
+  # work mode only. Must stay 1. Strategy is Recreate.
+  replicaCount: 1
+  revisionHistoryLimit: 5
+  terminationGracePeriodSeconds: 60
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+# Laravel Reverb. Off until the app broadcasts on it.
+# RollingUpdate keeps a listener up; clients reconnect when their pod is replaced (`php artisan reload`).
+reverb:
+  enabled: false
+  replicaCount: 1
+  port: 8080
+  terminationGracePeriodSeconds: 30
+  revisionHistoryLimit: 5
+  command: []
+  extraArgs: []
+  service:
+    port: 80
+    annotations: {}
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    hosts:
+      - host: reverb.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+    tls: []
+
+# Default-deny for chart pods when enabled, with DNS, in-namespace TCP, and common Laravel egress.
+# Set ingress/egress to replace that preset entirely (both keys; empty list is ignored).
+networkPolicy:
+  enabled: false
+  ingress: []
+  egress: []
+  # TCP ports allowed to any destination (external Postgres, MySQL, Redis, HTTPS, submission).
+  egressPorts:
+    - 3306
+    - 5432
+    - 6379
+    - 443
+    - 587
