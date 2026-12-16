@@ -1,0 +1,48 @@
+Laravel Go on Kubernetes, following the [deployment](https://laravel.com/go/docs/deployment), [queues](https://laravel.com/go/docs/queues), and [scheduling](https://laravel.com/go/docs/scheduling) docs.
+
+The chart does not run PostgreSQL or object storage. The binary serves HTTP itself.
+
+1. Set `image.repository` and `image.tag`. The process user must match `podSecurityContext` (65532, distroless nonroot).
+2. Put `APP_KEY` and the real `DATABASE_URL` in `secret` or `externalSecret`. The placeholder URL has no password.
+3. Keep `APP_DEBUG` false. Trust the load balancer in `bootstrap/app.go` (`m.Proxies`).
+
+Web Service: {{ include "laravel-go.fullname" . }}:{{ .Values.service.port }}
+Health route (readiness): {{ .Values.web.healthPath }}
+HTTP is the binary on {{ .Values.web.host }}:{{ .Values.web.port }}. `SERVER_SHUTDOWN_TIMEOUT` is {{ .Values.web.shutdownTimeoutSeconds }}s. The pod grace period is longer, so in-flight requests can finish on SIGTERM.
+
+{{- if .Values.workers.enabled }}
+
+Queue workers: `queue:work` with `--concurrency` (one Deployment per pool). SIGTERM finishes in-flight jobs. The grace period is more than twice `jobTimeoutSeconds`.
+{{- end }}
+{{- if and .Values.scheduler.enabled (eq .Values.scheduler.mode "cron") }}
+
+Scheduler: one CronJob `{{ .Values.scheduler.schedule }}` running `schedule:run`. Tasks due in that minute run together inside that process. Do not add a second cron.
+{{- else if and .Values.scheduler.enabled (eq .Values.scheduler.mode "work") }}
+
+Scheduler: one pod running `schedule:work`.
+{{- end }}
+{{- if and .Values.migrate.enabled (eq .Values.migrate.strategy "hook") }}
+
+Migrations: Helm pre-install / pre-upgrade Job, `migrate --force`. Go holds a database lock while it runs.
+{{- else if .Values.migrate.enabled }}
+
+Migrations: init container on each new web, worker, and schedule:work pod.
+{{- end }}
+{{- if .Values.scheduler.interruptOnDeploy }}
+
+Upgrades run `schedule:interrupt` so a sub-minute `schedule:run` from the previous binary stops. `CACHE_STORE` must be shared.
+{{- end }}
+
+{{- $disk := index .Values.config.env "FILESYSTEM_DISK" | default "local" | toString -}}
+{{- $webPods := int .Values.web.replicaCount -}}
+{{- if .Values.web.autoscaling.enabled -}}
+{{- $webPods = int .Values.web.autoscaling.maxReplicas -}}
+{{- end -}}
+{{- if and (gt $webPods 1) (eq $disk "local") }}
+
+`FILESYSTEM_DISK` is `local` with more than one web replica. Uploads stay on the pod that wrote them. The deployment doc uses an S3-compatible disk in production.
+{{- end }}
+
+`reverb:start` is not part of this chart. The websockets doc limits that server to one process on one machine. Point `REVERB_*` at managed Reverb when you broadcast.
+
+`CACHE_STORE` is `{{ index .Values.config.env "CACHE_STORE" | default "memory" }}`. `OnOneRunner` and `WithoutOverlapping` need `database` or `redis`, not `memory`.

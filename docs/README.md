@@ -14,4 +14,5 @@ Read in this order.
 | 08 | [Microservice chart standardization](08-microservices-helm-standardization.md) | Design note on starters for many service charts |
 | 09 | [Laravel chart architecture](09-laravel-chart-architecture.md) | Why the Laravel chart uses each Kubernetes resource, with diagrams |
 | 10 | [Laravel and PHP for a web app](10-laravel-php-web-app.md) | How a Laravel app is built, how that maps onto the chart, and the practices that match it |
+| 11 | [Laravel Go chart architecture](11-laravel-go-chart-architecture.md) | Why the Laravel Go chart uses each Kubernetes resource, with diagrams |
 | 12 | [Django chart architecture](12-django-chart-architecture.md) | Why the Django chart runs Gunicorn, migrations, and session cleanup the way it does |
