@@ -318,8 +318,10 @@ true
       {{- end }}
       {{- if .share }}
       mkdir -p {{ .share }}
-      cp -a public/. {{ .share }}/
-      chmod -R a+rX {{ .share }}
+      # cp -a and chmod of the mount point fail without CAP_FOWNER. Copy the tree,
+      # then chmod only the files we created.
+      cp -R public/. {{ .share }}/
+      find {{ .share }} -mindepth 1 -exec chmod a+rX {} +
       {{- end }}
   envFrom:
     {{- include "laravel.envFrom" $ | nindent 4 }}
@@ -452,7 +454,8 @@ Queue worker argv for one pool. Missing keys inherit workers.*.
 
 {{/*
 Nginx config. Dollar signs are Helm variables, so every Nginx variable is a quoted string.
-SCRIPT_FILENAME is set after fastcgi_params so it is the path PHP-FPM opens:
+SCRIPT_FILENAME is set after /etc/nginx/fastcgi_params so it is the path PHP-FPM opens.
+A relative include would be resolved next to this file, because nginx is started with -c.
 <app.workdir>/public + $fastcgi_script_name. That matches the Laravel deployment sample
 (root = public, requests for index.php only). The PHP container must have the app at the same path.
 */}}
@@ -527,7 +530,7 @@ http {
 
         location ~ ^/index\.php(/|$) {
             fastcgi_pass 127.0.0.1:{{ .Values.phpFpm.port }};
-            include fastcgi_params;
+            include /etc/nginx/fastcgi_params;
             fastcgi_param SCRIPT_FILENAME {{ printf "%s%s%s" .Values.app.workdir "/public" "$fastcgi_script_name" }};
             fastcgi_param HTTP_X_FORWARDED_FOR {{ "$proxy_add_x_forwarded_for" }};
             fastcgi_param HTTP_X_FORWARDED_PROTO {{ "$laravel_forwarded_proto" }};
