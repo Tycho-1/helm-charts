@@ -40,6 +40,29 @@ entries:
   laravel:
   - annotations:
       artifacthub.io/changes: |
+        - kind: fixed
+          description: Copy public files without preserving timestamps, so the web init container can run without extra capabilities
+        - kind: fixed
+          description: Nginx loads fastcgi_params from its own prefix, so the web container starts when the config is mounted elsewhere
+    apiVersion: v2
+    appVersion: 13.x
+    created: "2026-12-27T18:09:43.703919614Z"
+    description: Production Laravel chart. Nginx and PHP-FPM (or Octane / FrankenPHP),
+      queue workers, scheduler, and migrations, following the Laravel deployment,
+      queue, and scheduling docs.
+    digest: af4f04b08e4d00dd1ae260abdd56980ad68dcea916fd7d9b09d70ed435ffaa08
+    home: https://laravel.com/docs/deployment
+    keywords:
+    - laravel
+    - php
+    kubeVersion: '>=1.25.0-0'
+    name: laravel
+    type: application
+    urls:
+    - https://Tycho-1.github.io/helm-charts/laravel-0.1.1.tgz
+    version: 0.1.1
+  - annotations:
+      artifacthub.io/changes: |
         - kind: added
           description: Initial Laravel chart for the official Nginx, queue worker, and scheduler layout
     apiVersion: v2
@@ -82,4 +105,4 @@ entries:
     urls:
     - https://Tycho-1.github.io/helm-charts/laravel-go-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-16T21:07:55.43127725Z"
+generated: "2026-12-27T18:09:43.702533041Z"
